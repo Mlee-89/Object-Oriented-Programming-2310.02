@@ -15,7 +15,7 @@ class Entity extends Phaser.Physics.Arcade.Sprite {
     this.entityName = name; this.hp = hp; this.maxHp = hp; this.moveSpeed = moveSpeed;
     this.body.setCircle(16); this.setCollideWorldBounds(true);
   }
-  takeDamage(amount) { this.hp -= amount; if (this.hp <= 0) this.die(); }
+  takeDamage(amount) { if (!this.active) return; this.hp -= amount; if (this.hp <= 0) this.die(); }
   die() { this.destroy(); }
 }
 
@@ -31,11 +31,20 @@ class Player extends Entity {
     scene.input.keyboard.on('keydown-Q', () => this.useHydroShower());
     scene.input.keyboard.on('keydown-SHIFT', () => this.dash());
   }
+  getMovementDirection() {
+    const direction = new Phaser.Math.Vector2(
+      (this.cursors.D.isDown ? 1 : 0) - (this.cursors.A.isDown ? 1 : 0),
+      (this.cursors.S.isDown ? 1 : 0) - (this.cursors.W.isDown ? 1 : 0)
+    );
+    return direction.lengthSq() > 0 ? direction.normalize() : direction;
+  }
   update(time, delta) {
-    const direction = new Phaser.Math.Vector2((this.cursors.D.isDown ? 1 : 0) - (this.cursors.A.isDown ? 1 : 0), (this.cursors.S.isDown ? 1 : 0) - (this.cursors.W.isDown ? 1 : 0)).normalize();
+    const direction = this.getMovementDirection();
     if (time < this.dashingUntil) {
       this.setVelocity(this.dashDirection.x * 620, this.dashDirection.y * 620);
-      this.scene.enemies?.getChildren().slice().forEach(enemy => { if (Phaser.Math.Distance.Between(this.x, this.y, enemy.x, enemy.y) < 34) enemy.dieWithReward(); });
+      this.scene.enemies?.getChildren().slice().forEach(enemy => {
+        if (enemy.active && !enemy.deathStarted && Phaser.Math.Distance.Between(this.x, this.y, enemy.x, enemy.y) < 34) enemy.dieWithReward();
+      });
     }
     else this.setVelocity(direction.x * this.moveSpeed, direction.y * this.moveSpeed);
     const pointer = this.scene.input.activePointer;
@@ -45,17 +54,24 @@ class Player extends Entity {
   fire() {
     const aim = new Phaser.Math.Vector2(Math.cos(this.rotation), Math.sin(this.rotation));
     const shot = this.scene.physics.add.image(this.x + aim.x * 20, this.y + aim.y * 20, 'shot');
-    shot.setCircle(5); shot.setVelocity(aim.x * 580, aim.y * 580); shot.damage = 10;
-    this.scene.projectiles.add(shot); this.scene.time.delayedCall(1000, () => shot.destroy());
+    shot.setCircle(5); shot.setVelocity(aim.x * 900, aim.y * 900); shot.damage = 10;
+    this.scene.projectiles.add(shot);
   }
   useHydroShower() {
     if (this.hydroShowers <= 0) return; this.hydroShowers--;
-    this.scene.enemies.getChildren().slice().forEach(enemy => enemy.dieWithReward());
+    this.scene.enemies.getChildren().slice().forEach(enemy => {
+      if (enemy.active && !enemy.isBoss && enemy.kind !== 'boss') enemy.dieWithReward();
+    });
   }
   dash() {
     if (this.dashes <= 0 || this.scene.time.now < this.dashingUntil) return; this.dashes--;
-    this.dashDirection.set(Math.cos(this.rotation), Math.sin(this.rotation)); this.dashingUntil = this.scene.time.now + 350; this.invulnerableUntil = this.dashingUntil;
+    const movementDirection = this.getMovementDirection();
+    if (movementDirection.lengthSq() > 0) this.dashDirection.copy(movementDirection);
+    else this.dashDirection.set(Math.cos(this.rotation), Math.sin(this.rotation));
+    this.dashingUntil = this.scene.time.now + 350; this.invulnerableUntil = this.dashingUntil;
   }
+  isDashing() { return this.scene.time.now < this.dashingUntil; }
+  isInvulnerable() { return this.scene.time.now < this.invulnerableUntil; }
   hurt() {
     if (this.scene.time.now < this.invulnerableUntil) return;
     if (this.extraLives > 0) { this.extraLives--; this.invulnerableUntil = this.scene.time.now + 1500; this.setTint(0xffffff); this.scene.time.delayedCall(1500, () => this.clearTint()); }
@@ -66,7 +82,7 @@ class Player extends Entity {
 class Enemy extends Entity {
   constructor(scene, x, y, kind) {
     const specs = { tarr: ['tarr', 20, 65], feral: ['feral', 25, 55], rock: ['rock', 50, 40] }[kind];
-    super(scene, x, y, kind, specs[0], specs[1], specs[2]); this.kind = kind; this.fuse = 0;
+    super(scene, x, y, kind, specs[0], specs[1], specs[2]); this.kind = kind; this.isBoss = kind === 'boss'; this.fuse = 0; this.deathStarted = false;
   }
   update() {
     const player = this.scene.player; if (!player || !player.active) return;
@@ -74,16 +90,33 @@ class Enemy extends Entity {
     if (this.kind === 'feral' && Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) { this.fuse += this.scene.game.loop.delta; if (this.fuse > 1000) this.dieWithReward(); }
   }
   die() { this.dieWithReward(); }
-  dieWithReward() { if (!this.active) return; this.scene.player.currency += 10; this.destroy(); this.scene.checkStageClear(); }
+  dieWithReward() {
+    if (this.deathStarted || !this.active) return false;
+    this.deathStarted = true;
+    const scene = this.scene;
+    if (this.body) { this.body.setVelocity(0, 0); this.body.enable = false; }
+    scene.enemies.remove(this, false, false);
+    scene.player.currency += 10;
+    this.destroy();
+    scene.checkStageClear();
+    return true;
+  }
 }
 
 class MainScene extends Phaser.Scene {
-  constructor() { super('MainScene'); this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0; this.gameEnded = false; }
+  constructor() { super('MainScene'); this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0; this.gameEnded = false; this.stageClearEvent = null; }
   create() {
     this.makeTextures(); this.physics.world.setBounds(0, 0, 960, 540); this.cameras.main.setBackgroundColor('#13231f');
-    this.projectiles = this.physics.add.group(); this.enemies = this.physics.add.group(); this.player = new Player(this, 480, 270); this.player.setDepth(2);
-    this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => { enemy.takeDamage(shot.damage); shot.destroy(); });
-    this.physics.add.overlap(this.player, this.enemies, () => this.player.hurt());
+    this.projectiles = this.physics.add.group(); this.obstacles = this.physics.add.staticGroup(); this.enemies = this.physics.add.group(); this.player = new Player(this, 480, 270); this.player.setDepth(2);
+    this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => {
+      if (!shot.active || !enemy.active) return;
+      enemy.takeDamage(shot.damage); this.destroyProjectile(shot);
+    });
+    this.physics.add.overlap(this.projectiles, this.obstacles, shot => this.destroyProjectile(shot));
+    this.physics.add.overlap(this.player, this.enemies, (player, enemy) => {
+      if (!player.active || !enemy.active || player.isDashing() || player.isInvulnerable()) return;
+      player.hurt();
+    });
     this.keys = this.input.keyboard.addKeys('R'); this.createHud(); this.startStage();
     window.DEBUG = {}; Object.defineProperty(window.DEBUG, 'state', { get: () => this.debugState() });
     Object.defineProperty(window.DEBUG, 'current', { get: () => this.debugState() });
@@ -92,11 +125,30 @@ class MainScene extends Phaser.Scene {
     const make = (key, color, radius = 18) => { const g = this.add.graphics(); g.fillStyle(color); g.fillCircle(radius, radius, radius); g.generateTexture(key, radius * 2, radius * 2); g.destroy(); };
     make('player', 0x48e0b0); make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('shot', 0xe9ffff, 5);
   }
+  destroyProjectile(shot) {
+    if (!shot || !shot.active) return;
+    if (shot.body) { shot.body.setVelocity(0, 0); shot.body.enable = false; }
+    this.projectiles.remove(shot, false, false);
+    shot.destroy();
+  }
   createHud() { this.hud = this.add.text(16, 14, '', { fontFamily: 'monospace', fontSize: '16px', color: '#dff' }).setDepth(5); this.help = this.add.text(16, 510, 'WASD move  •  mouse aim  •  left click shoot  •  Q shower  •  Shift dash', { fontSize: '14px', color: '#9bc' }).setDepth(5); }
   startStage() { this.wave = 0; this.waveCount = Math.min(10, 2 + this.stage); this.spawnNextWave(); }
   spawnNextWave() { if (this.gameEnded || this.wave >= this.waveCount) return; this.wave++; const count = Math.min(10, 2 + this.stage + this.wave); for (let i = 0; i < count; i++) { const edge = Phaser.Math.Between(0, 3); const x = edge % 2 ? Phaser.Math.Between(0, 960) : (edge === 0 ? -20 : 980); const y = edge % 2 ? (edge === 1 ? -20 : 560) : Phaser.Math.Between(0, 540); const kind = i % 7 === 0 ? 'rock' : i % 5 === 0 ? 'feral' : 'tarr'; this.enemies.add(new Enemy(this, x, y, kind)); } }
-  checkStageClear() { if (this.enemies.countActive(true) > 0) return; if (this.wave < this.waveCount) this.time.delayedCall(500, () => this.spawnNextWave()); else this.time.delayedCall(800, () => { this.stage++; if (this.stage > 4) { this.zone++; this.stage = 1; } this.startStage(); }); }
-  update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().forEach(e => e.update()); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); if (Phaser.Input.Keyboard.JustDown(this.keys.R) && this.gameEnded) this.scene.restart(); }
+  checkStageClear() {
+    if (this.gameEnded || this.enemies.countActive(true) > 0 || this.stageClearEvent) return;
+    const delay = this.wave < this.waveCount ? 500 : 800;
+    this.stageClearEvent = this.time.delayedCall(delay, () => {
+      this.stageClearEvent = null;
+      if (this.gameEnded || this.enemies.countActive(true) > 0) return;
+      if (this.wave < this.waveCount) this.spawnNextWave();
+      else {
+        this.stage++;
+        if (this.stage > 4) { this.zone++; this.stage = 1; }
+        this.startStage();
+      }
+    });
+  }
+  update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); if (Phaser.Input.Keyboard.JustDown(this.keys.R) && this.gameEnded) this.scene.restart(); }
   gameOver() { this.gameEnded = true; this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
   debugState() { return { player: { hp: this.player?.hp ?? 0, currency: this.player?.currency ?? 0, extraLives: this.player?.extraLives ?? 0, hydroShowers: this.player?.hydroShowers ?? 0, dashes: this.player?.dashes ?? 0 }, banks: { currency: this.player?.currency ?? 0, hydroShowers: this.player?.hydroShowers ?? 0, dashes: this.player?.dashes ?? 0, extraLives: this.player?.extraLives ?? 0 }, activeWeapon: this.player?.activeWeapon ?? 'vac-pack', zone: this.zone, stage: this.stage, wave: this.wave, enemyCount: this.enemies?.countActive(true) ?? 0 }; }
 }
