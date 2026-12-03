@@ -2,7 +2,7 @@
 
 ## Phase 1 checkpoint
 
-- Implemented a self-contained Phaser 4.1.0 browser game in `agentic-programming`.
+- Implemented a self-contained Phaser 4.1.0 browser game in `index.html`.
 - Added `Entity` as the shared base class; `Player` and `Enemy` inherit from it. Every entity has a name, HP, movement speed, and an explicit 16px circular Arcade Physics body.
 - Implemented WASD movement, mouse aiming, left-click Vac-Pack shots, Q Hydro Shower, Shift dash/invulnerability, one-hit damage, and extra-life recovery.
 - Implemented Tarr, Feral Boom, and Rock enemies; chasing, Feral fuse, Rock HP, contact damage, and currency rewards.
