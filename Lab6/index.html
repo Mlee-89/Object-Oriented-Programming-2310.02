@@ -9,6 +9,8 @@
 </head>
 <body><div id="game"></div>
 <script>
+const PROJECTILE_SPEED = 1280;
+
 class Entity extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, texture, name, hp, moveSpeed) {
     super(scene, x, y, texture); scene.add.existing(this); scene.physics.add.existing(this);
@@ -24,6 +26,7 @@ class Player extends Entity {
     super(scene, x, y, 'player', 'Player', 1, 220); this.scene = scene;
     this.cursors = scene.input.keyboard.addKeys('W,A,S,D'); this.fireHeld = false;
     this.invulnerableUntil = 0; this.dashingUntil = 0; this.dashDirection = new Phaser.Math.Vector2(1, 0);
+    this.extraLifeInvulnerableUntil = 0; this.invulnerabilityBlinkTimer = null;
     this.hydroShowers = 2; this.dashes = 1; this.extraLives = 1; this.currency = 0;
     this.activeWeapon = 'vac-pack'; this.fireCooldown = 0;
     scene.input.on('pointerdown', pointer => { if (pointer.leftButtonDown()) this.fireHeld = true; });
@@ -39,6 +42,7 @@ class Player extends Entity {
     return direction.lengthSq() > 0 ? direction.normalize() : direction;
   }
   update(time, delta) {
+    if (this.invulnerabilityBlinkTimer && time >= this.extraLifeInvulnerableUntil) this.stopExtraLifeBlink();
     const direction = this.getMovementDirection();
     if (time < this.dashingUntil) {
       this.setVelocity(this.dashDirection.x * 620, this.dashDirection.y * 620);
@@ -49,12 +53,15 @@ class Player extends Entity {
     else this.setVelocity(direction.x * this.moveSpeed, direction.y * this.moveSpeed);
     const pointer = this.scene.input.activePointer;
     this.rotation = Phaser.Math.Angle.Between(this.x, this.y, pointer.worldX, pointer.worldY);
-    if (this.fireHeld && time >= this.fireCooldown) { this.fire(); this.fireCooldown = time + 200; }
+    if (this.fireHeld && time >= this.fireCooldown) { this.fire(pointer); this.fireCooldown = time + 200; }
   }
-  fire() {
-    const aim = new Phaser.Math.Vector2(Math.cos(this.rotation), Math.sin(this.rotation));
+  fire(pointer = this.scene.input.activePointer) {
+    const aim = new Phaser.Math.Vector2(pointer.worldX - this.x, pointer.worldY - this.y);
+    if (aim.lengthSq() === 0) aim.set(Math.cos(this.rotation), Math.sin(this.rotation));
+    if (aim.lengthSq() === 0) aim.set(1, 0);
+    aim.normalize();
     const shot = this.scene.physics.add.image(this.x + aim.x * 20, this.y + aim.y * 20, 'shot');
-    shot.setCircle(5); shot.setVelocity(aim.x * 900, aim.y * 900); shot.damage = 10;
+    shot.setCircle(5); shot.aimDirection = aim.clone(); shot.setVelocity(aim.x * PROJECTILE_SPEED, aim.y * PROJECTILE_SPEED); shot.damage = 10;
     this.scene.projectiles.add(shot);
   }
   useHydroShower() {
@@ -68,14 +75,45 @@ class Player extends Entity {
     const movementDirection = this.getMovementDirection();
     if (movementDirection.lengthSq() > 0) this.dashDirection.copy(movementDirection);
     else this.dashDirection.set(Math.cos(this.rotation), Math.sin(this.rotation));
-    this.dashingUntil = this.scene.time.now + 350; this.invulnerableUntil = this.dashingUntil;
+    this.dashingUntil = this.scene.time.now + 350; this.invulnerableUntil = Math.max(this.invulnerableUntil, this.dashingUntil);
   }
   isDashing() { return this.scene.time.now < this.dashingUntil; }
   isInvulnerable() { return this.scene.time.now < this.invulnerableUntil; }
   hurt() {
     if (this.scene.time.now < this.invulnerableUntil) return;
-    if (this.extraLives > 0) { this.extraLives--; this.invulnerableUntil = this.scene.time.now + 1500; this.setTint(0xffffff); this.scene.time.delayedCall(1500, () => this.clearTint()); }
+    if (this.extraLives > 0) {
+      this.extraLives--;
+      const endTime = this.scene.time.now + 1500;
+      this.invulnerableUntil = Math.max(this.invulnerableUntil, endTime);
+      this.startExtraLifeBlink(endTime);
+    }
     else this.scene.gameOver();
+  }
+  startExtraLifeBlink(endTime) {
+    this.stopExtraLifeBlink();
+    this.extraLifeInvulnerableUntil = endTime;
+    this.setVisible(false);
+    this.invulnerabilityBlinkTimer = this.scene.time.addEvent({
+      delay: 125,
+      loop: true,
+      callback: () => {
+        if (!this.active || this.scene.gameEnded || this.scene.time.now >= this.extraLifeInvulnerableUntil) {
+          this.stopExtraLifeBlink();
+          return;
+        }
+        this.setVisible(!this.visible);
+      }
+    });
+  }
+  stopExtraLifeBlink() {
+    if (this.invulnerabilityBlinkTimer) this.invulnerabilityBlinkTimer.remove(false);
+    this.invulnerabilityBlinkTimer = null;
+    this.extraLifeInvulnerableUntil = 0;
+    this.setVisible(true); this.setAlpha(1); this.clearTint();
+  }
+  cleanupTransientEffects() {
+    this.stopExtraLifeBlink();
+    this.scene.tweens.killTweensOf(this);
   }
 }
 
@@ -148,8 +186,15 @@ class MainScene extends Phaser.Scene {
       }
     });
   }
-  update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); if (Phaser.Input.Keyboard.JustDown(this.keys.R) && this.gameEnded) this.scene.restart(); }
-  gameOver() { this.gameEnded = true; this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
+  cleanupTransientEffects() {
+    this.player?.cleanupTransientEffects();
+    if (this.stageClearEvent) this.stageClearEvent.remove(false);
+    this.stageClearEvent = null;
+    this.tweens.killAll();
+  }
+  shutdown() { this.cleanupTransientEffects(); }
+  update(time, delta) { if (Phaser.Input.Keyboard.JustDown(this.keys.R) && this.gameEnded) { this.cleanupTransientEffects(); this.scene.restart(); return; } if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().slice().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); }
+  gameOver() { if (this.gameEnded) return; this.cleanupTransientEffects(); this.gameEnded = true; this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
   debugState() { return { player: { hp: this.player?.hp ?? 0, currency: this.player?.currency ?? 0, extraLives: this.player?.extraLives ?? 0, hydroShowers: this.player?.hydroShowers ?? 0, dashes: this.player?.dashes ?? 0 }, banks: { currency: this.player?.currency ?? 0, hydroShowers: this.player?.hydroShowers ?? 0, dashes: this.player?.dashes ?? 0, extraLives: this.player?.extraLives ?? 0 }, activeWeapon: this.player?.activeWeapon ?? 'vac-pack', zone: this.zone, stage: this.stage, wave: this.wave, enemyCount: this.enemies?.countActive(true) ?? 0 }; }
 }
 new Phaser.Game({ type: Phaser.AUTO, width: 960, height: 540, parent: 'game', physics: { default: 'arcade', arcade: { debug: false } }, scene: MainScene });
