@@ -61,8 +61,11 @@ class Player extends Entity {
     if (aim.lengthSq() === 0) aim.set(1, 0);
     aim.normalize();
     const shot = this.scene.physics.add.image(this.x + aim.x * 20, this.y + aim.y * 20, 'shot');
-    shot.setCircle(5); shot.aimDirection = aim.clone(); shot.setVelocity(aim.x * PROJECTILE_SPEED, aim.y * PROJECTILE_SPEED); shot.damage = 10;
     this.scene.projectiles.add(shot);
+    shot.setCircle(5);
+    shot.aimDirection = aim.clone();
+    shot.setVelocity(aim.x * PROJECTILE_SPEED, aim.y * PROJECTILE_SPEED);
+    shot.damage = 10;
   }
   useHydroShower() {
     if (this.hydroShowers <= 0) return; this.hydroShowers--;
@@ -176,7 +179,7 @@ class MainScene extends Phaser.Scene {
   resetState() {
     this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0;
     this.gameEnded = false; this.gamePaused = false; this.restartPending = false;
-    this.stageClearEvent = null; this.stageRewardAwarded = false; this.pauseOverlay = null; this.keyboardEventHandler = null;
+    this.stageClearEvent = null; this.stageRewardAwarded = false; this.pauseOverlay = null;
   }
   create() {
     this.makeTextures(); this.physics.world.setBounds(0, 0, 960, 540); this.physics.resume(); this.cameras.main.setBackgroundColor('#13231f');
@@ -190,8 +193,10 @@ class MainScene extends Phaser.Scene {
       if (!player.active || !enemy.active || player.isDashing() || player.isInvulnerable()) return;
       player.hurt();
     });
-    this.keyboardEventHandler = event => this.handleKeyboardEvent(event);
-    this.input.keyboard.on('keydown', this.keyboardEventHandler);
+    // These controls must still receive keydown events while the scene is paused.
+    const handleKeydown = event => this.handleKeyboardEvent(event);
+    window.addEventListener('keydown', handleKeydown);
+    this.events.once('shutdown', () => window.removeEventListener('keydown', handleKeydown));
     this.createHud(); this.startStage();
     window.DEBUG = {};
     Object.defineProperty(window.DEBUG, 'state', { get: () => this.debugState() });
@@ -279,7 +284,6 @@ class MainScene extends Phaser.Scene {
   }
   update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().slice().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); }
   gameOver() { if (this.gameEnded) return; this.cleanupTransientEffects(); this.gameEnded = true; this.player.hp = 0; this.player.setVisible(false); this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
-  shutdown() { if (this.keyboardEventHandler) this.input.keyboard.off('keydown', this.keyboardEventHandler); this.keyboardEventHandler = null; this.cleanupTransientEffects(); }
   debugState() {
     const player = this.player;
     const stats = {

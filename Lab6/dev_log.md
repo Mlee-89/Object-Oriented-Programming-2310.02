@@ -37,3 +37,9 @@
 - Added red flashing for Feral Boom slimes after their cumulative fuse starts. Fuse accumulation still only advances while the player is within the existing trigger radius; moving away leaves the fuse lit and does not reset it.
 - Phase 2–4 systems remain intentionally unimplemented.
 - Verification: static source checks and `git diff --check` passed; Node.js/browser runtime tools were unavailable in this workspace, so interactive input and console-error checks remain for the Tester Agent.
+
+## Developer Agent — Edge playtest fixes — 2026-12-10
+
+- Moved Vac-Pack shot configuration after insertion into the Arcade Physics group so the group defaults cannot zero the initial velocity. Each shot keeps its normalized firing direction at 1280 px/s.
+- Bound Escape and R to a native key listener removed on scene shutdown. Escape resumes the paused scene, and R restarts it through the existing initialization path to restore starting state.
+- Headless Edge verified fixed-aim flight at 1280 px/s, a frozen world during pause, Escape resume, Hydro Shower after resume, full restart with R from pause, and Shift dash invulnerability. No JavaScript exceptions were observed. `git diff --check` passed.
