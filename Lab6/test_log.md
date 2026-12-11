@@ -150,3 +150,39 @@ Controlled setup used two Q presses to reach Wave 3, then repositioned the live 
 | JavaScript exceptions | PASS | Zero uncaught JavaScript exceptions and zero page `console.error` calls. Edge reported a Phaser CDN Tracking Prevention warning and a separate HTTP 404 for `/favicon.ico`. |
 
 Only this log was appended. The test-only Edge instance exited, its temporary profile was removed, and Live Server was left running.
+
+
+## Phase 2 final Edge verification (2026-12-10, Pacific time)
+
+**PASS, 20 of 20 runtime checks on the final follow-up build.** Microsoft Edge 158.0.4370.61, headless via loopback CDP, loaded Phaser 4.1.0 and a 960 × 540 arena from http://127.0.0.1:5500/index.html (HTTP 200). The three final browser runs, Live Server response, and local gameplay script matched after newline normalization. Script SHA-256 was `06bf20ae8f29e1a7e520e10898ad4eab7cb3c5604473ae267bb20724dbd0ec6f`.
+
+### Phase 1 controls and reset
+
+| Runtime check | Observation |
+|---|---|
+| Normal input | Real WASD moved in all four directions. Mouse movement changed aim from about 0 to −π/2. Esc froze the scene clock and enemy positions and resumed on the next press. Two real Q presses cleared waves 1 and 2, used both showers, and credited 40 then 90 total currency. Wave 3 spawned six enemies, including a 25 HP Feral Boom. |
+| Standard controls with controlled positions | A real left click fired a 1,280 px/s projectile that kept its eastward aim as the mouse moved north. It struck a Rock for 10 HP and left the projectile group. Real D + Shift dashed east, killed one enemy for +10, spent one dash, and left HP and lives unchanged. |
+| Controlled contact and Feral setup | The first Arcade overlap consumed one life and triggered blinking and invulnerability. Contact after recovery produced Game Over. In a separate case, a Feral lit at 78 px. Real A carried the player beyond 85 px, where the Feral continued flashing and detonated at a 1,000 ms fuse reading, about 151 px away, for one +10 reward. |
+| R reset | Real R worked during active play, from pause, after Game Over and after controlled victory. Restored Zone 1 / Stage 1 / Wave 1, four enemies, Vac-Pack, 0 currency, 1 life, 2 showers, 1 dash, next milestone 250, and cleared campaign flags, pickups and projectiles. |
+
+### Phase 2 campaign and rewards
+
+| Runtime check | Observation |
+|---|---|
+| Combat gates and DEBUG | All four initial edge markers showed LOCKED and rejected controlled player placement in their trigger areas during combat. `DEBUG.state`, `DEBUG.current` and direct getters agreed. Changing a returned snapshot did not alter live state. |
+| Regular Stage 1 and directional exits | Observed 4/5/6 enemies and +150 total kill currency, followed by the automatic +25 and four unlocked exits. Repeated completion calls left the total at 175 and produced no currency token. Controlled overlaps advanced to Stage 2 from north, south, west and east and arrived at (480, 450), (480, 90), (870, 270) and (90, 270), respectively. A separate real W walk passed through the open north gate after controlled combat clear. |
+| Stage 4 teleporters and zone visuals | Every Stage 4 had one central teleporter. It rejected overlap during combat and opened after the final wave. Nine teleporters entered the next zone at Stage 1. The last showed FINISH and led to a single YOU WIN overlay at Zone 10 / Stage 4, with 40 clears and both won and game-ended flags set. Captured rendered floor pixels and floor-art output confirmed ten distinct palettes and patterns. |
+| All 40 rounds | Observed every spawned wave using controlled damage and accelerated Phaser timers. For each consecutive round, total enemies increased by one, starting at 15 and ending at 54, with at most 10 enemies per wave. Round 40 spawned six waves of nine. The configured intervals in round order, in ms, were 700, 687, 674, 660, 647, 634, 620, 607, 594, 580, 567, 554, 540, 527, 514, 500, 487, 474, 460, 447, 434, 420, 407, 394, 380, 367, 354, 340, 327, 314, 300, 287, 274, 260, 247, 234, 220, 207, 194, 180. These are configured intervals read at runtime under acceleration. |
+| Regular reward and life milestones | A controlled starting credit of 75 put the bank at 225 after the last enemy. The scheduled completion automatically credited +25, brought the bank to 250, awarded one life and advanced the next milestone to 750. The only pickup in that forced-drop case was a Shower. Repeated completion left all values unchanged. Separate credits confirmed no award at 249, one at 250, three in one credit from 251 to 2,500, and one at 4,000. Repeated credit and spending a life did not reissue completed milestones. |
+| Seeded Vault | Seed 2023 selected the east branch. The Vault opened immediately with zero enemies, four visible +50 currency pickups and three forced bank pickups. Arcade position collection moved currency from 175 to 375 and incremented Shower, Dash and Extra Life, plus one life milestone. East was the sole exit and returned to Zone 1 / Stage 2 with one regular stage cleared. |
+| Seeded Challenge | Seed 2152 selected the south branch. Rewards were absent during combat and the east exit was locked. Observed 8/9/10/10 enemies across four waves of Rush Tarr, Feral Boom and Rock. Clear revealed four +60 currency pickups and three forced bank pickups. Collection moved currency from 545 to 785 and incremented Shower, Dash and Extra Life, plus one life milestone. East was the sole exit and returned to Zone 1 / Stage 2 without counting the detour as a regular clear. |
+| Fatal Feral guard | With currency 240, no spare lives, and the Feral 72 px away, its natural 1,003 ms fuse caused Game Over and removed the Feral. Currency stayed 240, lives and awarded milestones stayed zero, next milestone stayed 250, and there was no bank-drop roll, pickup, or stage-clear timer. The same values held 360 ms later. |
+
+An earlier Phase 2 build reached all 40 stages but repeated enemy totals across rounds and required collecting the regular +25 token. Both behaviors were rechecked on the final build. Controlled cases used browser-memory setup for positions, damage, temporary immunity, clock acceleration, and scoped deterministic rolls. Exits, collections, wave scheduling and room transitions ran through the game's normal update paths. The 40-stage result is an accelerated runtime check rather than an unassisted playthrough.
+
+The final runs recorded zero uncaught JavaScript exceptions, error-level console entries or failed resource requests. Edge logged its Phaser CDN Tracking Prevention warning. Live Server reload notifications were suppressed only inside the test profiles to keep workspace edits from interrupting runs. The game source was untouched by the Tester Agent.
+
+
+### Final wave-distribution addendum
+
+**PASS, all 40 plans in Edge on the distribution-only revision.** The script loaded by Edge matched the local gameplay script after newline normalization, SHA-256 `9aebc0a61febc55b150e262f41cb9ddf6c415513cf61c32ef7141c45ae562bbe`. The browser was running Phaser 4.1.0 and DEBUG had initialized. Called the live build's wave planner and interval method for each round. Existing slots never shrank across any of the 39 adjacent round transitions. Each wave held 1–10 enemies. The opening stayed at 4/5/6, totals stayed at 15–54 in one-enemy steps, and all 40 intervals matched the preceding run. New slots appeared with one enemy in rounds 17, 27 and 37. Round 40 planned 10/10/10/10/10/4. This focused addendum checked the planner and intervals on the revised script. The full input, combat and campaign results above apply to the preceding build.

@@ -3,13 +3,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Slime Vac-Pack: Phase 1</title>
+  <title>Slime Vac-Pack</title>
+  <link rel="icon" href="data:,">
   <script src="https://cdn.jsdelivr.net/npm/phaser@4.1.0/dist/phaser.js"></script>
-  <style>html,body{margin:0;background:#10151b;color:#dff;font:14px system-ui}#game{display:grid;place-items:center;min-height:100vh}canvas{border:2px solid #2de0b5}</style>
+  <style>html,body{margin:0;background:#10151b;color:#dff;font:14px system-ui}#game{display:grid;place-items:center;min-height:100vh}canvas{width:min(960px,calc(100vw - 4px),calc((100dvh - 4px) * 16 / 9));height:auto;border:2px solid #2de0b5}</style>
 </head>
 <body><div id="game"></div>
 <script>
 const PROJECTILE_SPEED = 1280;
+const ARENA_WIDTH = 960;
+const ARENA_HEIGHT = 540;
+const STAGES_PER_ZONE = 4;
+const MAX_WAVE_SIZE = 10;
+const ZONES = [
+  { name: 'Mosswild', floor: 0x132820, ink: 0x61a87b, pattern: 'fern' },
+  { name: 'Ember Caves', floor: 0x341c16, ink: 0xff8a51, pattern: 'rift' },
+  { name: 'Tidal Basin', floor: 0x102d3b, ink: 0x5bc5e4, pattern: 'ripple' },
+  { name: 'Dune Sea', floor: 0x372d1a, ink: 0xe7c17c, pattern: 'dune' },
+  { name: 'Amethyst Vein', floor: 0x271b39, ink: 0xc398f9, pattern: 'crystal' },
+  { name: 'Salt Flats', floor: 0x25323a, ink: 0xc1dae7, pattern: 'hex' },
+  { name: 'Rose Bog', floor: 0x341d30, ink: 0xe48ab1, pattern: 'pools' },
+  { name: 'Ironworks', floor: 0x25282c, ink: 0xe8a45f, pattern: 'grate' },
+  { name: 'Aurora Shelf', floor: 0x142d32, ink: 0x7cf4de, pattern: 'ice' },
+  { name: 'Void Spire', floor: 0x131529, ink: 0x9aabfd, pattern: 'orbit' }
+];
+const REGULAR_STAGE_COUNT = ZONES.length * STAGES_PER_ZONE;
+const ROOM_THEMES = {
+  vault: { name: 'Vault', floor: 0x302812, ink: 0xffde7c, pattern: 'hex' },
+  challenge: { name: 'Challenge', floor: 0x351728, ink: 0xff809c, pattern: 'rift' }
+};
+const EXITS = [
+  { id: 'north', arrow: '↑', x: 480, y: 12, arrival: [480, 450] },
+  { id: 'south', arrow: '↓', x: 480, y: 528, arrival: [480, 90] },
+  { id: 'west', arrow: '←', x: 12, y: 270, arrival: [870, 270] },
+  { id: 'east', arrow: '→', x: 948, y: 270, arrival: [90, 270] }
+];
+const PORTAL = { id: 'teleporter', x: 480, y: 220, arrival: [480, 270] };
+const BRANCH_ODDS = { vault: 0.06, challenge: 0.04 };
+const ROOM_BANK_ODDS = {
+  regular: { shower: 0.25, dash: 0.12, life: 0.01 },
+  vault: { shower: 0.30, dash: 0.15, life: 0.03 },
+  challenge: { shower: 0.34, dash: 0.22, life: 0.09 },
+  enemy: { shower: 0.010, dash: 0.004, life: 0.001 }
+};
+const PICKUPS = {
+  currency: { name: 'Currency', color: 0xffdf83, glyph: '+' },
+  shower: { name: 'Hydro Shower', color: 0x7ce5ff, glyph: 'Q' },
+  dash: { name: 'Dash', color: 0xcdb5ff, glyph: '»' },
+  life: { name: 'Extra Life', color: 0xffa1b9, glyph: '♥' }
+};
+const INITIAL_LIFE_MILESTONES = [250, 750, 1500, 2500];
+const LIFE_MILESTONE_INTERVAL = 1500;
 
 class Entity extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, texture, name, hp, moveSpeed) {
@@ -131,7 +175,8 @@ class Enemy extends Entity {
     const specs = {
       tarr: ['Tarr', 20, 65],
       feral: ['Feral Boom', 25, 55],
-      rock: ['Rock', 50, 40]
+      rock: ['Rock', 50, 40],
+      rush: ['Rush Tarr', 30, 135]
     }[kind];
     super(scene, x, y, kind, specs[0], specs[1], specs[2]); this.kind = kind; this.isBoss = kind === 'boss'; this.fuse = 0; this.fuseStarted = false; this.fuseFlashRed = false; this.deathStarted = false;
   }
@@ -166,7 +211,7 @@ class Enemy extends Entity {
     const scene = this.scene;
     if (this.body) { this.body.setVelocity(0, 0); this.body.enable = false; }
     scene.enemies.remove(this, false, false);
-    scene.player.currency += 10;
+    scene.rewardEnemy(this.x, this.y);
     this.destroy();
     scene.checkStageClear();
     return true;
@@ -179,10 +224,18 @@ class MainScene extends Phaser.Scene {
   resetState() {
     this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0;
     this.gameEnded = false; this.gamePaused = false; this.restartPending = false;
-    this.stageClearEvent = null; this.stageRewardAwarded = false; this.pauseOverlay = null;
+    this.stageClearEvent = null; this.pauseOverlay = null;
+    this.room = 'regular'; this.roomCleared = false; this.exits = [];
+    this.regularStagesCleared = 0; this.won = false;
+    this.lifeMilestonesAwarded = 0; this.nextLifeMilestone = INITIAL_LIFE_MILESTONES[0];
+    this.pickups = new Map(); this.nextPickupId = 1;
+    this.rewardNotice = ''; this.rewardNoticeUntil = 0;
   }
   create() {
-    this.makeTextures(); this.physics.world.setBounds(0, 0, 960, 540); this.physics.resume(); this.cameras.main.setBackgroundColor('#13231f');
+    this.makeTextures(); this.physics.world.setBounds(0, 0, ARENA_WIDTH, ARENA_HEIGHT); this.physics.resume();
+    this.floorArt = this.add.graphics().setDepth(-2);
+    this.exitArt = this.add.graphics().setDepth(-1);
+    this.exitLabels = this.add.container(0, 0).setDepth(-1);
     this.projectiles = this.physics.add.group(); this.obstacles = this.physics.add.staticGroup(); this.enemies = this.physics.add.group(); this.player = new Player(this, 480, 270); this.player.setDepth(2);
     this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => {
       if (!shot.active || !enemy.active) return;
@@ -197,17 +250,25 @@ class MainScene extends Phaser.Scene {
     const handleKeydown = event => this.handleKeyboardEvent(event);
     window.addEventListener('keydown', handleKeydown);
     this.events.once('shutdown', () => window.removeEventListener('keydown', handleKeydown));
-    this.createHud(); this.startStage();
-    window.DEBUG = {};
-    Object.defineProperty(window.DEBUG, 'state', { get: () => this.debugState() });
-    Object.defineProperty(window.DEBUG, 'current', { get: () => this.debugState() });
-    ['player', 'banks', 'activeWeapon', 'zone', 'stage', 'wave', 'waveCount', 'enemyCount'].forEach(key => {
-      Object.defineProperty(window.DEBUG, key, { get: () => this.debugState()[key] });
+    this.createHud(); this.enterRoom('regular', [480, 270]);
+    const debug = {};
+    Object.defineProperty(debug, 'state', { get: () => this.debugState() });
+    Object.defineProperty(debug, 'current', { get: () => this.debugState() });
+    Object.keys(this.debugState()).forEach(key => {
+      Object.defineProperty(debug, key, { get: () => this.debugState()[key], enumerable: true });
     });
+    window.DEBUG = Object.freeze(debug);
   }
   makeTextures() {
     const make = (key, color, radius = 16) => { if (this.textures.exists(key)) return; const g = this.add.graphics(); g.fillStyle(color); g.fillCircle(radius, radius, radius); g.generateTexture(key, radius * 2, radius * 2); g.destroy(); };
-    make('player', 0x48e0b0); make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('shot', 0xe9ffff, 5);
+    if (!this.textures.exists('player')) {
+      const marker = this.add.graphics();
+      marker.fillStyle(0x48e0b0).fillCircle(16, 16, 16);
+      marker.fillStyle(0x123c35).fillTriangle(15, 11, 15, 21, 28, 16);
+      marker.generateTexture('player', 32, 32);
+      marker.destroy();
+    }
+    make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('rush', 0xff62a8); make('shot', 0xe9ffff, 5);
   }
   destroyProjectile(shot) {
     if (!shot || !shot.active) return;
@@ -215,36 +276,296 @@ class MainScene extends Phaser.Scene {
     this.projectiles.remove(shot, false, false);
     shot.destroy();
   }
-  createHud() { this.hud = this.add.text(16, 14, '', { fontFamily: 'monospace', fontSize: '16px', color: '#dff' }).setDepth(5); this.help = this.add.text(16, 510, 'WASD move  •  mouse aim  •  left click shoot  •  Q shower  •  Shift dash', { fontSize: '14px', color: '#9bc' }).setDepth(5); }
-  startStage() { this.wave = 0; this.waveCount = Math.min(10, 2 + this.stage); this.stageRewardAwarded = false; this.spawnNextWave(); }
+  createHud() {
+    const style = { fontFamily: 'monospace', fontSize: '15px', color: '#eaffff' };
+    this.hud = this.add.text(16, 14, '', style).setDepth(5);
+    this.bankHud = this.add.text(944, 14, '', { ...style, align: 'right' }).setOrigin(1, 0).setDepth(5);
+    this.status = this.add.text(480, 57, '', { ...style, align: 'center' }).setOrigin(0.5, 0).setDepth(5);
+    this.notice = this.add.text(480, 476, '', style).setOrigin(0.5).setDepth(5);
+    this.add.text(16, 510, 'WASD Move   •   Click Shoot   •   Q Shower   •   Shift Dash', {
+      fontSize: '13px', color: '#c5d7dd'
+    }).setDepth(5);
+    this.add.text(944, 510, 'Esc Pause   •   R Restart', { fontSize: '13px', color: '#c5d7dd' })
+      .setOrigin(1, 0).setDepth(5);
+  }
+  get round() { return (this.zone - 1) * STAGES_PER_ZONE + this.stage; }
+  planWaves(room) {
+    if (room === 'vault') return [];
+    if (room === 'challenge') {
+      return Array.from({ length: 4 }, (_, index) =>
+        Math.min(MAX_WAVE_SIZE, 8 + index + Math.floor(this.round / 15))
+      );
+    }
+    const waves = [4, 5, 6];
+    for (let extra = 1; extra < this.round; extra++) {
+      const smallest = Math.min(...waves);
+      if (smallest === MAX_WAVE_SIZE) waves.push(1);
+      else waves[waves.lastIndexOf(smallest)]++;
+    }
+    return waves;
+  }
+  enterRoom(room, [x, y]) {
+    this.projectiles.getChildren().slice().forEach(shot => this.destroyProjectile(shot));
+    this.pickups.forEach(({ view }) => view.destroy());
+    this.pickups.clear();
+    this.player.body.reset(x, y);
+    this.player.dashingUntil = 0;
+    this.room = room;
+    this.roomCleared = false;
+    this.wave = 0;
+    this.wavePlan = this.planWaves(room);
+    this.waveCount = this.wavePlan.length;
+    const destination = room === 'regular' ? this.regularDestination() : 'regular';
+    const markers = room === 'regular' ? (this.stage === STAGES_PER_ZONE ? [PORTAL] : EXITS) : [EXITS[3]];
+    this.exits = markers.map(marker => ({ ...marker, destination }));
+    this.drawArena();
+    if (room === 'vault') this.completeRoom();
+    else this.spawnNextWave();
+    this.updateHud();
+  }
+  regularDestination() {
+    if (this.stage < STAGES_PER_ZONE) return 'regular';
+    return this.zone === ZONES.length ? 'victory' : 'zone';
+  }
+  rollBranches() {
+    const roll = Math.random();
+    const { vault, challenge } = BRANCH_ODDS;
+    if (roll < vault + challenge) {
+      const exit = Phaser.Utils.Array.GetRandom(this.exits);
+      exit.destination = roll < vault ? 'vault' : 'challenge';
+    }
+  }
+  useExit(exit) {
+    const { destination, arrival } = exit;
+    if (destination === 'victory') {
+      this.won = true;
+      this.finishGame(`YOU WIN\n${REGULAR_STAGE_COUNT} stages cleared\nPress R to restart`);
+      return;
+    }
+    if (destination === 'regular') this.stage++;
+    if (destination === 'zone') { this.zone++; this.stage = 1; }
+    this.enterRoom(destination === 'zone' ? 'regular' : destination, arrival);
+  }
+  checkExit() {
+    if (!this.roomCleared) return;
+    const { x, y } = this.player;
+    const exit = this.exits.find(marker => {
+      if (marker.id === PORTAL.id) return Phaser.Math.Distance.Between(x, y, marker.x, marker.y) < 30;
+      return Math.abs(x - marker.x) <= (marker.x === 480 ? 62 : 8)
+        && Math.abs(y - marker.y) <= (marker.x === 480 ? 8 : 62);
+    });
+    if (exit) this.useExit(exit);
+  }
   spawnNextWave() {
     if (this.gameEnded || this.wave >= this.waveCount) return;
+    const count = this.wavePlan[this.wave];
     this.wave++;
-    const count = Math.min(10, 2 + this.stage + this.wave);
+    const challenge = this.room === 'challenge';
     for (let i = 0; i < count; i++) {
       const edge = Phaser.Math.Between(0, 3);
-      const x = edge % 2 ? Phaser.Math.Between(0, 960) : (edge === 0 ? -20 : 980);
-      const y = edge % 2 ? (edge === 1 ? -20 : 560) : Phaser.Math.Between(0, 540);
-      const kind = i % 7 === 0 ? 'rock' : i % 5 === 0 ? 'feral' : 'tarr';
+      let x = edge % 2 ? Phaser.Math.Between(28, ARENA_WIDTH - 28) : (edge === 0 ? 24 : ARENA_WIDTH - 24);
+      let y = edge % 2 ? (edge === 1 ? 24 : ARENA_HEIGHT - 24) : Phaser.Math.Between(28, ARENA_HEIGHT - 28);
+      // Keep new enemies off the player even if a wave starts during edge movement.
+      if (Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y) < 135) {
+        x = ARENA_WIDTH - x; y = ARENA_HEIGHT - y;
+      }
+      const kind = challenge
+        ? ['rush', 'feral', 'rock', 'rush'][i % 4]
+        : i % 7 === 0 ? 'rock' : (i + this.round - 1) % 5 === 0 ? 'feral' : 'tarr';
       this.enemies.add(new Enemy(this, x, y, kind));
     }
   }
-  getWaveDelay() { return Math.max(180, 700 - (this.stage - 1) * 55); }
-  getStageDelay() { return Math.max(350, 900 - (this.stage - 1) * 60); }
+  getWaveDelay() {
+    const delay = 700 - Math.floor((this.round - 1) * 520 / (REGULAR_STAGE_COUNT - 1));
+    return this.room === 'challenge' ? Math.max(180, delay - 150) : delay;
+  }
   checkStageClear() {
-    if (this.gameEnded || this.enemies.countActive(true) > 0 || this.stageClearEvent) return;
-    const delay = this.wave < this.waveCount ? this.getWaveDelay() : this.getStageDelay();
-    this.stageClearEvent = this.time.delayedCall(delay, () => {
+    if (this.gameEnded || this.roomCleared || this.enemies.countActive(true) > 0 || this.stageClearEvent) return;
+    this.stageClearEvent = this.time.delayedCall(this.getWaveDelay(), () => {
       this.stageClearEvent = null;
       if (this.gameEnded || this.enemies.countActive(true) > 0) return;
       if (this.wave < this.waveCount) this.spawnNextWave();
-      else {
-        if (!this.stageRewardAwarded) { this.player.currency += 25; this.stageRewardAwarded = true; }
-        this.stage++;
-        if (this.stage > 4) { this.zone++; this.stage = 1; }
-        this.startStage();
+      else this.completeRoom();
+    });
+  }
+  completeRoom() {
+    if (this.gameEnded || this.roomCleared) return;
+    this.roomCleared = true;
+    const regular = this.room === 'regular';
+    if (regular) {
+      this.regularStagesCleared++;
+      if (!this.addCurrency(25)) this.showReward('+25 currency');
+      if (this.stage < STAGES_PER_ZONE) this.rollBranches();
+    }
+    this.drawExits();
+    const rolls = regular ? 1 : 4;
+    for (let i = 0; i < rolls; i++) {
+      const x = regular ? 480 : 360 + i * 80;
+      if (!regular) this.spawnPickup('currency', x, 320, this.room === 'challenge' ? 60 : 50);
+      const bank = this.rollBankPickup(this.room);
+      if (bank) this.spawnPickup(bank, x, 375);
+    }
+  }
+  rollBankPickup(source) {
+    const odds = ROOM_BANK_ODDS[source];
+    let roll = Math.random();
+    for (const [type, chance] of Object.entries(odds)) {
+      if (roll < chance) return type;
+      roll -= chance;
+    }
+    return null;
+  }
+  rewardEnemy(x, y) {
+    if (this.gameEnded) return;
+    this.addCurrency(10);
+    const bank = this.rollBankPickup('enemy');
+    if (bank) this.spawnPickup(bank, Phaser.Math.Clamp(x, 40, 920), Phaser.Math.Clamp(y, 75, 470));
+  }
+  addCurrency(amount) {
+    this.player.currency += amount;
+    let lives = 0;
+    while (this.player.currency >= this.nextLifeMilestone) {
+      lives++;
+      this.lifeMilestonesAwarded++;
+      this.nextLifeMilestone = INITIAL_LIFE_MILESTONES[this.lifeMilestonesAwarded]
+        ?? this.nextLifeMilestone + LIFE_MILESTONE_INTERVAL;
+    }
+    if (lives) {
+      this.player.extraLives += lives;
+      this.showReward(`Milestone   +${lives} extra ${lives === 1 ? 'life' : 'lives'}`);
+    }
+    return lives;
+  }
+  spawnPickup(type, x, y, amount = 1) {
+    const { color, glyph } = PICKUPS[type];
+    const badge = this.add.graphics().fillStyle(0x0e1824, 0.95).fillCircle(0, 0, 14)
+      .lineStyle(2, color).strokeCircle(0, 0, 14);
+    const label = this.add.text(0, 0, type === 'currency' ? `+${amount}` : glyph, {
+      fontFamily: 'monospace', fontSize: '12px', color: `#${color.toString(16).padStart(6, '0')}`
+    }).setOrigin(0.5);
+    const id = this.nextPickupId++;
+    const view = this.add.container(x, y, [badge, label]).setDepth(1);
+    this.pickups.set(id, { id, type, amount, x, y, view });
+  }
+  collectPickups() {
+    const player = this.player;
+    this.pickups.forEach(({ id, type, amount, x, y, view }) => {
+      if (Phaser.Math.Distance.Between(player.x, player.y, x, y) >= 29) return;
+      this.pickups.delete(id);
+      view.destroy();
+      if (type === 'currency') {
+        if (!this.addCurrency(amount)) this.showReward(`+${amount} currency`);
+      } else {
+        const bank = { shower: 'hydroShowers', dash: 'dashes', life: 'extraLives' }[type];
+        player[bank] += amount;
+        this.showReward(`+${amount} ${PICKUPS[type].name}`);
       }
     });
+  }
+  showReward(message) {
+    this.rewardNotice = message;
+    this.rewardNoticeUntil = this.time.now + 1800;
+  }
+  get zoneTheme() { return ZONES[this.zone - 1]; }
+  drawArena() {
+    const { floor, ink, pattern } = ROOM_THEMES[this.room] ?? this.zoneTheme;
+    this.cameras.main.setBackgroundColor(floor);
+    const g = this.floorArt.clear();
+    g.lineStyle(2, ink, 0.19).strokeRect(5, 5, ARENA_WIDTH - 10, ARENA_HEIGHT - 10);
+    g.lineStyle(1, ink, 0.15).strokeRect(28, 64, 904, 418);
+    g.lineStyle(2, ink, 0.26);
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 7; col++) {
+        const x = 72 + col * 128 + (row % 2) * 34;
+        const y = 112 + row * 104;
+        this.drawFloorMark(g, pattern, x, y);
+      }
+    }
+    this.drawExits();
+  }
+  drawFloorMark(g, pattern, x, y) {
+    switch (pattern) {
+      case 'fern':
+        g.lineBetween(x - 16, y + 10, x + 18, y - 13);
+        g.lineBetween(x, y, x - 16, y - 10);
+        g.lineBetween(x + 6, y - 5, x + 20, y + 3);
+        break;
+      case 'rift':
+        g.strokeTriangle(x - 26, y + 9, x + 27, y - 12, x + 9, y + 8);
+        break;
+      case 'ripple':
+        g.strokeEllipse(x, y, 62, 21).strokeEllipse(x, y, 35, 10);
+        break;
+      case 'dune':
+        g.lineBetween(x - 29, y + 8, x + 4, y - 8);
+        g.lineBetween(x + 4, y - 8, x + 25, y + 6);
+        g.lineBetween(x - 13, y + 11, x + 25, y + 6);
+        break;
+      case 'crystal':
+        g.strokeTriangle(x - 12, y + 15, x + 17, y + 10, x + 3, y - 23);
+        g.strokeTriangle(x - 24, y + 16, x - 12, y + 15, x - 17, y - 8);
+        break;
+      case 'hex':
+        g.strokePoints([
+          { x: x - 22, y }, { x: x - 11, y: y - 15 }, { x: x + 11, y: y - 15 },
+          { x: x + 22, y }, { x: x + 11, y: y + 15 }, { x: x - 11, y: y + 15 }
+        ], true);
+        break;
+      case 'pools':
+        g.strokeCircle(x, y, 12).strokeCircle(x + 19, y + 9, 6).strokeCircle(x - 21, y - 10, 4);
+        break;
+      case 'grate':
+        g.strokeRect(x - 24, y - 14, 48, 28);
+        for (let offset = -15; offset <= 15; offset += 10) g.lineBetween(x + offset, y - 14, x + offset, y + 14);
+        break;
+      case 'ice':
+        g.lineBetween(x - 27, y - 12, x + 5, y + 13);
+        g.lineBetween(x - 9, y + 2, x + 22, y - 9);
+        g.lineBetween(x + 5, y + 13, x + 12, y + 22);
+        break;
+      case 'orbit':
+        g.strokeCircle(x, y, 20).strokeCircle(x, y, 4).lineBetween(x - 28, y, x + 28, y);
+        break;
+    }
+  }
+  drawExits() {
+    const art = this.exitArt.clear();
+    this.exitLabels.removeAll(true);
+    const colorByDestination = { vault: 0xffda72, challenge: 0xff91b1, regular: 0x82f7d5, zone: 0x91d7ff, victory: 0x91d7ff };
+    this.exits.forEach(({ id, arrow, x, y, destination }) => {
+      const color = this.roomCleared ? colorByDestination[destination] : 0x9caab8;
+      art.fillStyle(color, this.roomCleared ? 0.30 : 0.16);
+      art.lineStyle(2, color, this.roomCleared ? 1 : 0.55);
+      let label;
+      let labelY = y;
+      if (id === PORTAL.id) {
+        art.fillCircle(x, y, 30).strokeCircle(x, y, 30).strokeCircle(x, y, 36);
+        label = destination === 'victory' ? 'FINISH' : 'TELEPORT';
+        labelY = y - 50;
+      } else {
+        const horizontal = x === 480;
+        const width = horizontal ? 124 : 24;
+        const height = horizontal ? 24 : 124;
+        art.fillRect(x - width / 2, y - height / 2, width, height);
+        art.strokeRect(x - width / 2, y - height / 2, width, height);
+        label = `${arrow} ${destination === 'regular' ? 'NEXT' : destination.toUpperCase()}`;
+      }
+      if (!this.roomCleared) label = 'LOCKED';
+      this.exitLabels.add(this.add.text(x === 12 ? 36 : x === 948 ? 924 : x, labelY, label, {
+        fontFamily: 'monospace', fontSize: '13px', color: `#${color.toString(16)}`
+      }).setOrigin(x === 12 ? 0 : x === 948 ? 1 : 0.5, 0.5));
+    });
+  }
+  updateHud() {
+    const { currency, extraLives, hydroShowers, dashes } = this.player;
+    const roomLabel = this.room === 'regular' ? `STAGE ${this.stage}/${STAGES_PER_ZONE}` : ROOM_THEMES[this.room].name.toUpperCase();
+    this.hud.setText(`ZONE ${this.zone}/${ZONES.length}  ${this.zoneTheme.name}\n${roomLabel}  •  ${this.regularStagesCleared}/${REGULAR_STAGE_COUNT} cleared`);
+    this.bankHud.setText(`Currency ${currency}   Next life ${this.nextLifeMilestone}\nLives ${extraLives}   Showers ${hydroShowers}   Dashes ${dashes}`);
+    const status = this.roomCleared
+      ? this.room === 'vault' ? 'Collect loot • exit east' : 'Clear • exits open'
+      : `Wave ${this.wave}/${this.waveCount}  •  ${this.enemies.countActive(true)} remaining`;
+    this.status.setText(status);
+    this.notice.setText(this.time.now < this.rewardNoticeUntil ? this.rewardNotice : '');
   }
   cleanupTransientEffects() {
     this.player?.cleanupTransientEffects();
@@ -282,8 +603,35 @@ class MainScene extends Phaser.Scene {
     this.physics.resume();
     this.scene.restart();
   }
-  update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().slice().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); }
-  gameOver() { if (this.gameEnded) return; this.cleanupTransientEffects(); this.gameEnded = true; this.player.hp = 0; this.player.setVisible(false); this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
+  update(time, delta) {
+    if (this.gameEnded) return;
+    this.player.update(time, delta);
+    for (const enemy of this.enemies.getChildren().slice()) {
+      if (enemy.active) enemy.update();
+      if (this.gameEnded) return;
+    }
+    this.projectiles.getChildren().slice().forEach(shot => {
+      if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot);
+    });
+    this.collectPickups();
+    this.checkExit();
+    this.updateHud();
+  }
+  gameOver() {
+    if (this.gameEnded) return;
+    this.player.hp = 0;
+    this.finishGame('GAME OVER\nPress R to restart');
+    this.player.setVisible(false);
+  }
+  finishGame(message) {
+    this.gameEnded = true;
+    this.cleanupTransientEffects();
+    this.player.setVelocity(0, 0);
+    this.physics.pause();
+    this.add.text(480, 270, message, {
+      fontSize: '32px', color: '#fff', align: 'center', backgroundColor: '#13231fee', padding: { x: 18, y: 14 }
+    }).setOrigin(0.5).setDepth(10);
+  }
   debugState() {
     const player = this.player;
     const stats = {
@@ -299,9 +647,22 @@ class MainScene extends Phaser.Scene {
     return {
       player: stats, banks, activeWeapon: player?.activeWeapon ?? 'vac-pack',
       zone: this.zone, stage: this.stage, wave: this.wave,
-      waveCount: this.waveCount, enemyCount: this.enemies?.countActive(true) ?? 0
+      waveCount: this.waveCount, enemyCount: this.enemies.countActive(true),
+      enemies: this.enemies.getChildren().filter(enemy => enemy.active).map(enemy => ({
+        kind: enemy.kind, hp: enemy.hp, x: enemy.x, y: enemy.y, fuseStarted: enemy.fuseStarted,
+        fuseMs: enemy.fuse, fuseFlashRed: enemy.fuseFlashRed
+      })),
+      round: this.round, zoneName: this.zoneTheme.name, room: this.room,
+      roomCleared: this.roomCleared, regularStagesCleared: this.regularStagesCleared,
+      exits: this.exits.map(({ id, x, y, destination }) => ({ id, x, y, destination, unlocked: this.roomCleared })),
+      pickups: Array.from(this.pickups.values(), ({ id, type, amount, x, y }) => ({ id, type, amount, x, y })),
+      lifeMilestonesAwarded: this.lifeMilestonesAwarded, nextLifeMilestone: this.nextLifeMilestone,
+      paused: this.gamePaused, gameEnded: this.gameEnded, won: this.won
     };
   }
 }
-new Phaser.Game({ type: Phaser.AUTO, width: 960, height: 540, parent: 'game', physics: { default: 'arcade', arcade: { debug: false } }, scene: MainScene });
+new Phaser.Game({
+  type: Phaser.AUTO, width: ARENA_WIDTH, height: ARENA_HEIGHT, parent: 'game',
+  physics: { default: 'arcade', arcade: { debug: false } }, scene: MainScene
+});
 </script></body></html>
