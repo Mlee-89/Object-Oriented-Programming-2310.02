@@ -14,3 +14,17 @@
 - Restart fix: the R-key restart check now runs before the Game Over early return, so a stopped game can actually restart.
 - Projectile aim fix: Vac-Pack shots now snapshot and normalize the mouse direction at fire time, travel at 1280px/s, and retain the existing off-screen, enemy, and obstacle cleanup paths. Extra-life recovery now blinks the player throughout its 1500ms invulnerability window, restores visibility at the end, and removes blink timers/tweens on game over, restart, and scene shutdown without changing dash invulnerability.
 - Assumptions: Phase 1 uses simple generated shapes and a CDN Phaser build; later-phase weapons, pickups, assists, vehicles, exits, and special rooms are intentionally deferred.
+
+## Phase 1 implementation pass — 2026-12-10
+
+- Architecture: kept the game as one canonical `Lab6/index.html` with `Entity` as the shared Arcade Physics Sprite base, `Player` and `Enemy` subclasses, and `MainScene` owning input, collisions, spawning, progression, HUD, and debug state.
+- File changes: updated `Lab6/index.html`; updated this `dev_log.md`. No Phase 2–4 systems or files were added.
+- Phase 1 fixes: made the 16px circular entity body explicit on centered 32px generated textures; added stable entity names and player stats; switched Q/Shift handling to scene-owned key objects to avoid duplicate listeners after restart; implemented Feral Boom’s one-second fuse/explosion; added a once-per-stage completion currency reward; made inter-wave/stage delays decrease with stage; and expanded `window.DEBUG` with both `state`/`current` snapshots and direct state getters.
+- Assumptions: the existing simple zone counter remains only as stage-loop/debug context; directional exits, ten-zone content, teleporters, pickups, alternate weapons, upgrades, powerups, assists, vehicles, vaults, and challenge rooms remain deferred to their specified later phases.
+- Verification: PowerShell static requirement checks passed and `git diff --check` passed. Node.js and browser execution were not available through the workspace tools, so JavaScript runtime, input, and console-error checks remain for the Tester Agent.
+
+## Evaluator correction — 2026-12-10
+
+- Feral Boom's one-second fuse is intentionally cumulative once the player enters the 85px trigger radius; moving away does not reset or cancel the fuse, allowing skillful proximity triggering and escape.
+- This cumulative fuse behavior is intentional skill-expression design, not a defect.
+- Verification: `git diff --check` passed.
