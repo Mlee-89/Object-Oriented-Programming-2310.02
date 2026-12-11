@@ -53,3 +53,22 @@ The implementation and `dev_log.md:16`, `dev_log.md:21-23` intentionally defer t
 
 - `git diff --check`: passed after this log update.
 - No source code was modified by this evaluation; only `Lab6/eval_log.md` was updated.
+
+## Targeted Phase 1 regression audit — 2026-12-10
+
+The following requested behaviors were rechecked against the current `Lab6/index.html`. These are source/static-review results; browser interaction and timing were not independently run in this evaluator pass.
+
+| Requirement | Status | Evidence |
+|---|---|---|
+| Escape pause/resume | PASS | `handleKeyboardEvent()` recognizes Escape and `togglePause()` creates/removes the overlay plus calls `scene.pause()`/`scene.resume()` (lines 252–271). |
+| R restart during play | PASS | R is handled at the scene keyboard level before pause handling and calls `restartGame()` (lines 252–258, 273–279). |
+| R restart during pause | PASS | The same event handler is independent of the scene update loop; restart resumes physics and calls `scene.restart()` (lines 252–279). |
+| R restart after Game Over | PASS | R is checked before the Game Over guard path; `gameOver()` does not disable `restartGame()` (lines 252–279, 281). |
+| Refreshed-state reset | PASS | `scene.restart()` re-enters `init()`/`resetState()`, which resets stage, zone, wave, flags, timers, and overlays; `create()` rebuilds groups and a Player with fresh banks and Vac-Pack (lines 173–195). |
+| Cumulative Feral fuse | PASS | `fuseStarted` remains true and `fuse` is never reset. Moving away pauses accumulation outside the 85px radius but does not cancel prior fuse progress (lines 138–144). |
+| Red flashing Feral fuse | PASS | A 100ms tint toggle applies `0xff2020` while the activated fuse is lit (lines 140, 147–152). |
+| Preserved prior controls | PASS | WASD, mouse aim, left-click shooting, Q Hydro Shower, and Shift Dash remain implemented (lines 27–78). |
+| Preserved debug interface | PASS | `window.DEBUG.state`, `window.DEBUG.current`, direct getters, player stats, banks, active weapon, zone/stage/wave, and enemy count remain exposed (lines 196–201, 283–299). |
+| Preserved 16px hitboxes | PASS | `Entity` still applies `body.setCircle(16)` to Player and Enemy instances (lines 14–18, 24, 126). |
+
+No Phase 1 FAIL status was found in this targeted audit. The runtime limitation remains: `dev_log.md` reports that Node.js/browser execution was unavailable, so interactive input, pause timing, restart timing, fuse timing, and console-error checks remain for the Tester Agent.

@@ -1,13 +1,21 @@
-Read the Design Doc and Execution Protocol below. Implement Phase 1 ONLY, expose a window.DEBUG object with current game state (player stats, banks, active weapon, zone/stage, and enemy count) for testing, and log your work in dev_log.md.
+All agents must work in:
+C:\Users\EvanR\OneDrive\Documents\GitHub\Object-Oriented-Programming\Lab6
 
-#Purpose
-	Create a 2D top-down arcade shooter like Black Ops' dead-ops arcade, with a Slime Rancher theme. Main objective is to have a player who is moved with WASD, spins with the mouse movement, and shoots by left-click. Player has to survive waves of enemies and move through stages within zones to progress to the end !
+The Developer, Evaluator, and Tester Agents must have:
+- Read/write access to the Lab6 workspace.
+- Terminal access with the workspace as the current directory.
+- Permission to install/use declared dependencies.
+- Permission to create temporary test files, logs, screenshots, and build artifacts.
+- Access to the same environment variables and configuration files used by the application.
 
-#3 Agents
-	##Separate your tasks into roles that are executed by separate agents
-		Developer Agent
-		Evaluator Agent
-		Tester Agent
+Before testing, the Tester Agent must:
+1. Inspect the project files and package configuration.
+2. Install dependencies if needed.
+3. Start the development server using the project’s documented command.
+4. Open the running game in a browser or headless browser.
+5. Interact with the game through keyboard and mouse input.
+6. Capture console output and screenshots when useful.
+7. Stop the server after testing.
 
 # Execution Protocol
 - **Framework:** Phaser 4.1.0 (ensure strict Phaser 4 API usage, not Phaser 3). Use Arcade Physics with 16px circular hitboxes (`setCircle(16)`).
@@ -25,16 +33,21 @@ Read the Design Doc and Execution Protocol below. Implement Phase 1 ONLY, expose
 	Use phaser for the development https://phaser.io/oss/examples/v4.1.0/games
 
 	Create a generic class that players and enemies inherit from. Each member for the class should have a name, hp, and move speed. Enemies should chase the player and the player should die in one hit. 
+**Game System Requirements**
+- esc key pauses the game
+- r key can be pressed at any time to restart the game
+- r key can be used after death to restart the game
+- restarting the game acts like you refreshed the window.
 **Player requirements**
 
 - 16px radius
 - Can move with WASD
 - Spins with mouse movement
 - Shoots with left click
-- Has a default weapon (vac-pack) with unlimited ammo in the base, un-upgraded form
-- Has a hydro shower bank (starts with 2) that allows the player to wipe out all enemies - on screen with q
-- Has a dash bank (starts with 1) that allows the player to dash in a straight line, while invincible, and instantly kill all enemies hit by the dash with shift
-- Has an extra life bank (starts with 1) that allows the player to come back to life upon death
+- Has a default weapon (vac-pack) with unlimited ammo in the base, un-upgraded form. Projectiles are fast enough to cross the entire screen in 0.75s and are fired toward the mouse when you click.
+- Has a hydro shower bank (starts with 2) that allows the player to kill all enemies on screen with q. Make sure this works.
+- Has a dash bank (starts with 1) that allows the player to dash in a straight line in movement direction. The dash is invincible, and instantly kills all enemies hit by the dash. Dash with shift.
+- Has an extra life bank (starts with 1) that allows the player to come back to life upon death. Consuming an extra life creates a visual effect where the player's sprite briefly disappears before reappearing several times before returning to being solidly visible in a "blinking" effect.
 - Has a currency bank (starts with zero) that allows the player to collect currency and be awarded with extra lives upon reaching certain milestones
 - Can hold only one weapon at a time. Picking up a new weapon replaces the held weapon.
 - Can use any number of assists at a time
@@ -49,7 +62,7 @@ Read the Design Doc and Execution Protocol below. Implement Phase 1 ONLY, expose
 - Their only goal is to run directly at the player
 - Deals damage to the player through contact
 - Tarr slimes are basic enemies
-- Feral boom slimes are exploders (start a 1sec fuse when near player)
+- Feral boom slimes are exploders (start a 1sec fuse starts when near player), flash red while fuse is lit.
 - Rock slimes are armored enemies (increased base HP)
 - Have movement speed
 - Have health points
@@ -94,6 +107,7 @@ Read the Design Doc and Execution Protocol below. Implement Phase 1 ONLY, expose
 - Can be assists
 
 **Weapon pickup requirements**
+- All weapons shoot projectiles toward the mouse upon a click. The projectiles move fast enough to cross the screen in 0.75 seconds. The projectile will travel until it hits the side of the screen, an obstacle, or an enemy.
 - Occasionally drops from room completion and rarely drops from enemy kill
 - The player can only have one
 - Chance to be hydro-shotgun (shoots a spread of 6 projectiles that do not penetrate and fires 6 shots per sec)

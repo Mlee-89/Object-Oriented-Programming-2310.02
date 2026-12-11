@@ -28,3 +28,12 @@
 - Feral Boom's one-second fuse is intentionally cumulative once the player enters the 85px trigger radius; moving away does not reset or cancel the fuse, allowing skillful proximity triggering and escape.
 - This cumulative fuse behavior is intentional skill-expression design, not a defect.
 - Verification: `git diff --check` passed.
+
+## Developer Agent — Phase 1 additions — 2026-12-10
+
+- Added a scene-level Phaser 4 keyboard event handler for Escape pause/resume and R restart. R is handled independently of the update loop, so it remains available during active play, scene pause, and Game Over.
+- Made restart reset the complete Phase 1 scene state through `init()`, resume physics, clear transient effects, and safely reuse generated textures, matching a refreshed-window reset for stage, zone, wave, player banks, weapon, enemies, projectiles, and overlays.
+- Added a visible pause overlay and Escape resume path without changing the existing Game Over flow.
+- Added red flashing for Feral Boom slimes after their cumulative fuse starts. Fuse accumulation still only advances while the player is within the existing trigger radius; moving away leaves the fuse lit and does not reset it.
+- Phase 2–4 systems remain intentionally unimplemented.
+- Verification: static source checks and `git diff --check` passed; Node.js/browser runtime tools were unavailable in this workspace, so interactive input and console-error checks remain for the Tester Agent.

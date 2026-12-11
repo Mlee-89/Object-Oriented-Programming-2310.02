@@ -130,17 +130,25 @@ class Enemy extends Entity {
       feral: ['Feral Boom', 25, 55],
       rock: ['Rock', 50, 40]
     }[kind];
-    super(scene, x, y, kind, specs[0], specs[1], specs[2]); this.kind = kind; this.isBoss = kind === 'boss'; this.fuse = 0; this.deathStarted = false;
+    super(scene, x, y, kind, specs[0], specs[1], specs[2]); this.kind = kind; this.isBoss = kind === 'boss'; this.fuse = 0; this.fuseStarted = false; this.fuseFlashRed = false; this.deathStarted = false;
   }
   update() {
     const player = this.scene.player; if (!player || !player.active) return;
     this.scene.physics.moveToObject(this, player, this.moveSpeed);
     if (this.kind === 'feral') {
-      if (Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) {
+      if (!this.fuseStarted && Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) this.fuseStarted = true;
+      if (this.fuseStarted) this.updateFuseFlash();
+      if (this.fuseStarted && Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) {
         this.fuse += this.scene.game.loop.delta;
         if (this.fuse >= 1000) this.explode();
       }
     }
+  }
+  updateFuseFlash() {
+    const shouldFlashRed = Math.floor(this.scene.time.now / 100) % 2 === 0;
+    if (shouldFlashRed === this.fuseFlashRed) return;
+    this.fuseFlashRed = shouldFlashRed;
+    if (shouldFlashRed) this.setTint(0xff2020); else this.clearTint();
   }
   explode() {
     if (this.deathStarted) return;
@@ -163,9 +171,15 @@ class Enemy extends Entity {
 }
 
 class MainScene extends Phaser.Scene {
-  constructor() { super('MainScene'); this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0; this.gameEnded = false; this.stageClearEvent = null; this.stageRewardAwarded = false; }
+  constructor() { super('MainScene'); this.resetState(); }
+  init() { this.resetState(); }
+  resetState() {
+    this.stage = 1; this.zone = 1; this.wave = 0; this.waveCount = 0;
+    this.gameEnded = false; this.gamePaused = false; this.restartPending = false;
+    this.stageClearEvent = null; this.stageRewardAwarded = false; this.pauseOverlay = null; this.keyboardEventHandler = null;
+  }
   create() {
-    this.makeTextures(); this.physics.world.setBounds(0, 0, 960, 540); this.cameras.main.setBackgroundColor('#13231f');
+    this.makeTextures(); this.physics.world.setBounds(0, 0, 960, 540); this.physics.resume(); this.cameras.main.setBackgroundColor('#13231f');
     this.projectiles = this.physics.add.group(); this.obstacles = this.physics.add.staticGroup(); this.enemies = this.physics.add.group(); this.player = new Player(this, 480, 270); this.player.setDepth(2);
     this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => {
       if (!shot.active || !enemy.active) return;
@@ -176,7 +190,9 @@ class MainScene extends Phaser.Scene {
       if (!player.active || !enemy.active || player.isDashing() || player.isInvulnerable()) return;
       player.hurt();
     });
-    this.keys = this.input.keyboard.addKeys('R'); this.createHud(); this.startStage();
+    this.keyboardEventHandler = event => this.handleKeyboardEvent(event);
+    this.input.keyboard.on('keydown', this.keyboardEventHandler);
+    this.createHud(); this.startStage();
     window.DEBUG = {};
     Object.defineProperty(window.DEBUG, 'state', { get: () => this.debugState() });
     Object.defineProperty(window.DEBUG, 'current', { get: () => this.debugState() });
@@ -185,7 +201,7 @@ class MainScene extends Phaser.Scene {
     });
   }
   makeTextures() {
-    const make = (key, color, radius = 16) => { const g = this.add.graphics(); g.fillStyle(color); g.fillCircle(radius, radius, radius); g.generateTexture(key, radius * 2, radius * 2); g.destroy(); };
+    const make = (key, color, radius = 16) => { if (this.textures.exists(key)) return; const g = this.add.graphics(); g.fillStyle(color); g.fillCircle(radius, radius, radius); g.generateTexture(key, radius * 2, radius * 2); g.destroy(); };
     make('player', 0x48e0b0); make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('shot', 0xe9ffff, 5);
   }
   destroyProjectile(shot) {
@@ -229,11 +245,41 @@ class MainScene extends Phaser.Scene {
     this.player?.cleanupTransientEffects();
     if (this.stageClearEvent) this.stageClearEvent.remove(false);
     this.stageClearEvent = null;
+    if (this.pauseOverlay) this.pauseOverlay.destroy();
+    this.pauseOverlay = null;
     this.tweens.killAll();
   }
-  shutdown() { this.cleanupTransientEffects(); }
-  update(time, delta) { if (Phaser.Input.Keyboard.JustDown(this.keys.R) && this.gameEnded) { this.cleanupTransientEffects(); this.scene.restart(); return; } if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().slice().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); }
+  handleKeyboardEvent(event) {
+    if (event.repeat) return;
+    const key = event.key?.toLowerCase();
+    const isEscape = event.code === 'Escape' || event.keyCode === Phaser.Input.Keyboard.KeyCodes.ESC || key === 'escape';
+    const isRestart = event.code === 'KeyR' || event.keyCode === Phaser.Input.Keyboard.KeyCodes.R || key === 'r';
+    if (isRestart) { this.restartGame(); return; }
+    if (isEscape) this.togglePause();
+  }
+  togglePause() {
+    if (this.gameEnded || this.restartPending) return;
+    if (this.gamePaused) {
+      this.gamePaused = false;
+      if (this.pauseOverlay) this.pauseOverlay.destroy();
+      this.pauseOverlay = null;
+      this.scene.resume();
+      return;
+    }
+    this.gamePaused = true;
+    this.pauseOverlay = this.add.text(480, 270, 'PAUSED\nPress Escape to resume\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center', backgroundColor: '#13231fcc', padding: { x: 18, y: 14 } }).setOrigin(.5).setDepth(10);
+    this.scene.pause();
+  }
+  restartGame() {
+    if (this.restartPending) return;
+    this.restartPending = true;
+    this.cleanupTransientEffects();
+    this.physics.resume();
+    this.scene.restart();
+  }
+  update(time, delta) { if (this.gameEnded) return; this.player.update(time, delta); this.enemies.getChildren().slice().forEach(e => { if (e.active) e.update(); }); this.projectiles.getChildren().slice().forEach(shot => { if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot); }); this.hud.setText(`ZONE ${this.zone}  STAGE ${this.stage}  WAVE ${this.wave}/${this.waveCount}\nCurrency ${this.player.currency}   Lives ${this.player.extraLives}   Showers ${this.player.hydroShowers}   Dashes ${this.player.dashes}`); }
   gameOver() { if (this.gameEnded) return; this.cleanupTransientEffects(); this.gameEnded = true; this.player.hp = 0; this.player.setVisible(false); this.physics.pause(); this.add.text(480, 270, 'GAME OVER\nPress R to restart', { fontSize: '32px', color: '#fff', align: 'center' }).setOrigin(.5).setDepth(10); }
+  shutdown() { if (this.keyboardEventHandler) this.input.keyboard.off('keydown', this.keyboardEventHandler); this.keyboardEventHandler = null; this.cleanupTransientEffects(); }
   debugState() {
     const player = this.player;
     const stats = {
