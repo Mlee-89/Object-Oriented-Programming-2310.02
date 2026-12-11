@@ -11,6 +11,20 @@
 <body><div id="game"></div>
 <script>
 const PROJECTILE_SPEED = 1280;
+const PROJECTILE_RADIUS = 5;
+const TIER_NAMES = ['Base', 'Red', 'Purple'];
+const TIER_COLORS = [0xe9ffff, 0xff4040, 0xbd66ff];
+const WEAPONS = {
+  'vac-pack': { name: 'Vac-Pack', rate: 5, ammo: [Infinity, 25, 25], damage: [10, 16, 24], attack: 'dart' },
+  'hydro-shotgun': { name: 'Hydro Shotgun', rate: 6, ammo: [24, 24, 24], damage: [7, 11, 16], attack: 'fan', pellets: 6, spread: Math.PI / 5, glyph: 'SG' },
+  'water-balloon-launcher': { name: 'Water Balloon Launcher', rate: 3, ammo: [12, 12, 12], damage: [32, 48, 72], attack: 'balloon', blastRadius: 68, glyph: 'BL' },
+  'hydro-thrower': { name: 'Hydro Thrower', rate: 10, ammo: [36, 36, 36], damage: [8, 13, 20], attack: 'cone', range: 155, spread: Math.PI / 4, glyph: 'HT' },
+  'water-rpg': { name: 'Water RPG', rate: 2, ammo: [8, 8, 8], damage: [45, 65, 95], attack: 'rocket', blastRadius: 88, glyph: 'RP' },
+  'bouncy-water-gun': { name: 'Bouncy Water Gun', rate: 4, ammo: [18, 18, 18], damage: [15, 23, 34], attack: 'bounce', reflections: 2, glyph: 'BG' },
+  'hydro-minigun': { name: 'Hydro Minigun', rate: 15, ammo: [60, 60, 60], damage: [6, 9, 14], attack: 'dart', glyph: 'MG' }
+};
+const ALTERNATE_WEAPONS = Object.keys(WEAPONS).filter(id => id !== 'vac-pack');
+const MAX_CATCH_UP_SHOTS = 3;
 const ARENA_WIDTH = 960;
 const ARENA_HEIGHT = 540;
 const STAGES_PER_ZONE = 4;
@@ -46,11 +60,20 @@ const ROOM_BANK_ODDS = {
   challenge: { shower: 0.34, dash: 0.22, life: 0.09 },
   enemy: { shower: 0.010, dash: 0.004, life: 0.001 }
 };
+// Equipment and bank rolls are independent so the existing bank odds still apply.
+const EQUIPMENT_ODDS = {
+  regular: { weapon: 0.24, golden: 0.07 },
+  vault: { weapon: 0.48, golden: 0.35 },
+  challenge: { weapon: 0.53, golden: 0.40 },
+  enemy: { weapon: 0.02, golden: 0.006 }
+};
 const PICKUPS = {
   currency: { name: 'Currency', color: 0xffdf83, glyph: '+' },
   shower: { name: 'Hydro Shower', color: 0x7ce5ff, glyph: 'Q' },
   dash: { name: 'Dash', color: 0xcdb5ff, glyph: '»' },
-  life: { name: 'Extra Life', color: 0xffa1b9, glyph: '♥' }
+  life: { name: 'Extra Life', color: 0xffa1b9, glyph: '♥' },
+  weapon: { color: 0x62e4b9 },
+  golden: { name: 'Golden Slime', color: 0xffc435, glyph: 'G' }
 };
 const INITIAL_LIFE_MILESTONES = [250, 750, 1500, 2500];
 const LIFE_MILESTONE_INTERVAL = 1500;
@@ -74,7 +97,9 @@ class Player extends Entity {
     this.invulnerableUntil = 0; this.dashingUntil = 0; this.dashDirection = new Phaser.Math.Vector2(1, 0);
     this.extraLifeInvulnerableUntil = 0; this.invulnerabilityBlinkTimer = null;
     this.hydroShowers = 2; this.dashes = 1; this.extraLives = 1; this.currency = 0;
-    this.activeWeapon = 'vac-pack'; this.fireCooldown = 0;
+    this.equipWeapon('vac-pack');
+    this.nextFireAt = null;
+    this.lastFireAt = -Infinity;
   }
   getMovementDirection() {
     const direction = new Phaser.Math.Vector2(
@@ -97,19 +122,61 @@ class Player extends Entity {
     else this.setVelocity(direction.x * this.moveSpeed, direction.y * this.moveSpeed);
     const pointer = this.scene.input.activePointer;
     this.rotation = Phaser.Math.Angle.Between(this.x, this.y, pointer.worldX, pointer.worldY);
-    if (pointer.leftButtonDown() && time >= this.fireCooldown) { this.fire(pointer); this.fireCooldown = time + 200; }
+    this.updateFiring(time, pointer);
+  }
+  get weaponSpec() { return WEAPONS[this.activeWeapon]; }
+  equipWeapon(id) {
+    this.activeWeapon = id;
+    this.setWeaponTier(0);
+  }
+  setWeaponTier(tier) {
+    this.weaponTier = tier;
+    this.weaponAmmo = this.weaponSpec.ammo[tier];
+  }
+  upgradeWeapon() {
+    this.setWeaponTier(Math.min(this.weaponTier + 1, TIER_NAMES.length - 1));
+  }
+  updateFiring(time, pointer) {
+    if (!pointer.leftButtonDown()) {
+      this.nextFireAt = null;
+      return;
+    }
+    if (this.nextFireAt === null) {
+      this.nextFireAt = Math.max(time, this.lastFireAt + 1000 / this.weaponSpec.rate);
+    }
+    // Keep the fractional deadline during a hold, with limited catch-up after a stall.
+    let fired = 0;
+    while (time >= this.nextFireAt && fired < MAX_CATCH_UP_SHOTS) {
+      this.fire(pointer);
+      this.lastFireAt = time;
+      this.nextFireAt += 1000 / this.weaponSpec.rate;
+      fired++;
+    }
+    if (time >= this.nextFireAt) this.nextFireAt = time + 1000 / this.weaponSpec.rate;
   }
   fire(pointer = this.scene.input.activePointer) {
-    const aim = new Phaser.Math.Vector2(pointer.worldX - this.x, pointer.worldY - this.y);
-    if (aim.lengthSq() === 0) aim.set(Math.cos(this.rotation), Math.sin(this.rotation));
-    if (aim.lengthSq() === 0) aim.set(1, 0);
-    aim.normalize();
-    const shot = this.scene.physics.add.image(this.x + aim.x * 20, this.y + aim.y * 20, 'shot');
-    this.scene.projectiles.add(shot);
-    shot.setCircle(5);
-    shot.aimDirection = aim.clone();
-    shot.setVelocity(aim.x * PROJECTILE_SPEED, aim.y * PROJECTILE_SPEED);
-    shot.damage = 10;
+    const spec = this.weaponSpec;
+    const tier = this.weaponTier;
+    const attack = {
+      weapon: this.activeWeapon, tier, kind: spec.attack, damage: spec.damage[tier],
+      color: TIER_COLORS[tier], blastRadius: spec.blastRadius
+    };
+    const dx = pointer.worldX - this.x;
+    const dy = pointer.worldY - this.y;
+    const angle = dx || dy ? Math.atan2(dy, dx) : this.rotation;
+    if (spec.attack === 'cone') {
+      this.scene.fireCone(this.x, this.y, angle, spec, attack);
+    } else if (spec.attack === 'fan') {
+      for (let i = 0; i < spec.pellets; i++) {
+        const offset = spec.spread * (i / (spec.pellets - 1) - 0.5);
+        this.scene.launchProjectile(this.x, this.y, angle + offset, attack);
+      }
+    } else {
+      this.scene.launchProjectile(this.x, this.y, angle, attack, spec.reflections);
+    }
+    if (this.weaponAmmo === Infinity || --this.weaponAmmo > 0) return;
+    if (tier > 0) this.setWeaponTier(tier - 1);
+    else this.equipWeapon('vac-pack');
   }
   useHydroShower() {
     if (this.hydroShowers <= 0) return; this.hydroShowers--;
@@ -237,11 +304,10 @@ class MainScene extends Phaser.Scene {
     this.exitArt = this.add.graphics().setDepth(-1);
     this.exitLabels = this.add.container(0, 0).setDepth(-1);
     this.projectiles = this.physics.add.group(); this.obstacles = this.physics.add.staticGroup(); this.enemies = this.physics.add.group(); this.player = new Player(this, 480, 270); this.player.setDepth(2);
-    this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => {
-      if (!shot.active || !enemy.active) return;
-      enemy.takeDamage(shot.damage); this.destroyProjectile(shot);
-    });
-    this.physics.add.overlap(this.projectiles, this.obstacles, shot => this.destroyProjectile(shot));
+    this.weaponEffects = new Set();
+    this.physics.world.on('worldbounds', this.hitProjectileWall, this);
+    this.physics.add.overlap(this.projectiles, this.obstacles, shot => this.impactProjectile(shot));
+    this.physics.add.overlap(this.projectiles, this.enemies, (shot, enemy) => this.hitProjectileEnemy(shot, enemy));
     this.physics.add.overlap(this.player, this.enemies, (player, enemy) => {
       if (!player.active || !enemy.active || player.isDashing() || player.isInvulnerable()) return;
       player.hurt();
@@ -249,7 +315,10 @@ class MainScene extends Phaser.Scene {
     // These controls must still receive keydown events while the scene is paused.
     const handleKeydown = event => this.handleKeyboardEvent(event);
     window.addEventListener('keydown', handleKeydown);
-    this.events.once('shutdown', () => window.removeEventListener('keydown', handleKeydown));
+    this.events.once('shutdown', () => {
+      window.removeEventListener('keydown', handleKeydown);
+      this.physics.world?.off('worldbounds', this.hitProjectileWall, this);
+    });
     this.createHud(); this.enterRoom('regular', [480, 270]);
     const debug = {};
     Object.defineProperty(debug, 'state', { get: () => this.debugState() });
@@ -268,7 +337,103 @@ class MainScene extends Phaser.Scene {
       marker.generateTexture('player', 32, 32);
       marker.destroy();
     }
-    make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('rush', 0xff62a8); make('shot', 0xe9ffff, 5);
+    make('tarr', 0x7bd957); make('feral', 0xff7a52); make('rock', 0x9b8b7a); make('rush', 0xff62a8); make('shot', 0xffffff, PROJECTILE_RADIUS);
+  }
+  launchProjectile(x, y, angle, attack, reflections = 0) {
+    const aim = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+    const startX = Phaser.Math.Clamp(x + aim.x * 20, PROJECTILE_RADIUS, ARENA_WIDTH - PROJECTILE_RADIUS);
+    const startY = Phaser.Math.Clamp(y + aim.y * 20, PROJECTILE_RADIUS, ARENA_HEIGHT - PROJECTILE_RADIUS);
+    const shot = this.physics.add.image(startX, startY, 'shot');
+    this.projectiles.add(shot);
+    shot.attack = attack;
+    shot.aimDirection = aim;
+    shot.damage = attack.damage;
+    shot.reflectionsLeft = reflections;
+    if (attack.kind === 'rocket' || attack.kind === 'bounce') shot.hitEnemies = new Set();
+    shot.setTint(attack.color).setCircle(PROJECTILE_RADIUS);
+    shot.setCollideWorldBounds(true, 1, 1, true);
+    shot.setVelocity(aim.x * PROJECTILE_SPEED, aim.y * PROJECTILE_SPEED);
+  }
+  hitProjectileWall(body) {
+    const shot = body.gameObject;
+    if (!shot?.active || !shot.attack) return;
+    if (shot.reflectionsLeft > 0) {
+      shot.reflectionsLeft--;
+      return;
+    }
+    this.impactProjectile(shot);
+  }
+  hitProjectileEnemy(shot, enemy) {
+    if (!shot.active || !enemy.active) return;
+    const { kind, damage } = shot.attack;
+    if (kind === 'balloon') {
+      this.impactProjectile(shot);
+      return;
+    }
+    if (shot.hitEnemies) {
+      if (shot.hitEnemies.has(enemy)) return;
+      shot.hitEnemies.add(enemy);
+      enemy.takeDamage(kind === 'rocket' ? Math.max(enemy.hp, damage) : damage);
+      return;
+    }
+    enemy.takeDamage(damage);
+    this.destroyProjectile(shot);
+  }
+  impactProjectile(shot) {
+    if (!shot.active) return;
+    const { body, attack } = shot;
+    // The bounds event can fire before Arcade syncs the sprite and body center.
+    const x = body.x + body.halfWidth;
+    const y = body.y + body.halfHeight;
+    this.destroyProjectile(shot);
+    if (!attack.blastRadius) return;
+    const { color, blastRadius, damage } = attack;
+    const effect = this.add.graphics().fillStyle(color, 0.22).fillCircle(x, y, blastRadius)
+      .lineStyle(2, color, 0.8).strokeCircle(x, y, blastRadius);
+    this.addWeaponEffect(effect, 180);
+    for (const enemy of this.enemies.getChildren().slice()) {
+      if (enemy.active && Phaser.Math.Distance.Between(x, y, enemy.body.center.x, enemy.body.center.y) <= blastRadius + enemy.body.radius) {
+        enemy.takeDamage(damage);
+      }
+    }
+  }
+  fireCone(x, y, angle, spec, attack) {
+    const { range, spread } = spec;
+    const halfSpread = spread / 2;
+    const aimX = Math.cos(angle);
+    const aimY = Math.sin(angle);
+    const threshold = Math.cos(halfSpread);
+    const obstacles = this.obstacles.getChildren().filter(obstacle => obstacle.active && obstacle.body.enable)
+      .map(({ body }) => new Phaser.Geom.Rectangle(body.x, body.y, body.width, body.height));
+    const points = [{ x, y }];
+    for (let i = 0; i <= 12; i++) {
+      const edge = angle - halfSpread + spread * i / 12;
+      points.push({ x: x + Math.cos(edge) * range, y: y + Math.sin(edge) * range });
+    }
+    const effect = this.add.graphics().fillStyle(attack.color, 0.25).fillPoints(points, true);
+    this.addWeaponEffect(effect, 100);
+    for (const enemy of this.enemies.getChildren().slice()) {
+      if (!enemy.active) continue;
+      const center = enemy.body.center;
+      const dx = center.x - x;
+      const dy = center.y - y;
+      const distance = Math.hypot(dx, dy);
+      if (distance > range || dx * aimX + dy * aimY < distance * threshold) continue;
+      const ray = new Phaser.Geom.Line(x, y, center.x, center.y);
+      if (!obstacles.some(obstacle => Phaser.Geom.Intersects.LineToRectangle(ray, obstacle))) {
+        enemy.takeDamage(attack.damage);
+      }
+    }
+  }
+  addWeaponEffect(view, duration) {
+    this.weaponEffects.add({ view, expiresAt: this.time.now + duration });
+  }
+  clearWeaponEffects(time = Infinity) {
+    for (const effect of this.weaponEffects) {
+      if (time < effect.expiresAt) continue;
+      effect.view.destroy();
+      this.weaponEffects.delete(effect);
+    }
   }
   destroyProjectile(shot) {
     if (!shot || !shot.active) return;
@@ -279,6 +444,7 @@ class MainScene extends Phaser.Scene {
   createHud() {
     const style = { fontFamily: 'monospace', fontSize: '15px', color: '#eaffff' };
     this.hud = this.add.text(16, 14, '', style).setDepth(5);
+    this.weaponHud = this.add.text(16, 55, '', { ...style, fontSize: '13px' }).setDepth(5);
     this.bankHud = this.add.text(944, 14, '', { ...style, align: 'right' }).setOrigin(1, 0).setDepth(5);
     this.status = this.add.text(480, 57, '', { ...style, align: 'center' }).setOrigin(0.5, 0).setDepth(5);
     this.notice = this.add.text(480, 476, '', style).setOrigin(0.5).setDepth(5);
@@ -306,6 +472,7 @@ class MainScene extends Phaser.Scene {
   }
   enterRoom(room, [x, y]) {
     this.projectiles.getChildren().slice().forEach(shot => this.destroyProjectile(shot));
+    this.clearWeaponEffects();
     this.pickups.forEach(({ view }) => view.destroy());
     this.pickups.clear();
     this.player.body.reset(x, y);
@@ -404,6 +571,7 @@ class MainScene extends Phaser.Scene {
       if (!regular) this.spawnPickup('currency', x, 320, this.room === 'challenge' ? 60 : 50);
       const bank = this.rollBankPickup(this.room);
       if (bank) this.spawnPickup(bank, x, 375);
+      this.dropEquipment(this.room, x, 430);
     }
   }
   rollBankPickup(source) {
@@ -415,11 +583,23 @@ class MainScene extends Phaser.Scene {
     }
     return null;
   }
+  dropEquipment(source, x, y) {
+    const { weapon, golden } = EQUIPMENT_ODDS[source];
+    const roll = Math.random();
+    if (roll < weapon) {
+      this.spawnPickup('weapon', x, y, 1, Phaser.Utils.Array.GetRandom(ALTERNATE_WEAPONS));
+    } else if (roll < weapon + golden) {
+      this.spawnPickup('golden', x, y);
+    }
+  }
   rewardEnemy(x, y) {
     if (this.gameEnded) return;
     this.addCurrency(10);
     const bank = this.rollBankPickup('enemy');
-    if (bank) this.spawnPickup(bank, Phaser.Math.Clamp(x, 40, 920), Phaser.Math.Clamp(y, 75, 470));
+    const dropX = Phaser.Math.Clamp(x, 40, 920);
+    const dropY = Phaser.Math.Clamp(y, 75, 470);
+    if (bank) this.spawnPickup(bank, dropX, dropY);
+    this.dropEquipment('enemy', dropX, bank ? dropY - 34 : dropY);
   }
   addCurrency(amount) {
     this.player.currency += amount;
@@ -436,25 +616,34 @@ class MainScene extends Phaser.Scene {
     }
     return lives;
   }
-  spawnPickup(type, x, y, amount = 1) {
+  spawnPickup(type, x, y, amount = 1, weaponId = null) {
     const { color, glyph } = PICKUPS[type];
+    const weapon = WEAPONS[weaponId];
     const badge = this.add.graphics().fillStyle(0x0e1824, 0.95).fillCircle(0, 0, 14)
       .lineStyle(2, color).strokeCircle(0, 0, 14);
-    const label = this.add.text(0, 0, type === 'currency' ? `+${amount}` : glyph, {
+    const label = this.add.text(0, 0, type === 'currency' ? `+${amount}` : weapon?.glyph ?? glyph, {
       fontFamily: 'monospace', fontSize: '12px', color: `#${color.toString(16).padStart(6, '0')}`
     }).setOrigin(0.5);
     const id = this.nextPickupId++;
     const view = this.add.container(x, y, [badge, label]).setDepth(1);
-    this.pickups.set(id, { id, type, amount, x, y, view });
+    this.pickups.set(id, { id, type, amount, x, y, view, weaponId });
   }
   collectPickups() {
     const player = this.player;
-    this.pickups.forEach(({ id, type, amount, x, y, view }) => {
+    this.pickups.forEach(({ id, type, amount, x, y, view, weaponId }) => {
       if (Phaser.Math.Distance.Between(player.x, player.y, x, y) >= 29) return;
       this.pickups.delete(id);
       view.destroy();
       if (type === 'currency') {
         if (!this.addCurrency(amount)) this.showReward(`+${amount} currency`);
+      } else if (type === 'weapon') {
+        player.equipWeapon(weaponId);
+        this.showReward(`Equipped ${player.weaponSpec.name}`);
+      } else if (type === 'golden') {
+        const oldTier = player.weaponTier;
+        player.upgradeWeapon();
+        const action = oldTier === player.weaponTier ? 'refilled' : 'upgraded';
+        this.showReward(`Golden Slime: ${TIER_NAMES[player.weaponTier]} ammo ${action}`);
       } else {
         const bank = { shower: 'hydroShowers', dash: 'dashes', life: 'extraLives' }[type];
         player[bank] += amount;
@@ -557,10 +746,13 @@ class MainScene extends Phaser.Scene {
     });
   }
   updateHud() {
-    const { currency, extraLives, hydroShowers, dashes } = this.player;
+    const { currency, extraLives, hydroShowers, dashes, weaponSpec, weaponTier, weaponAmmo } = this.player;
     const roomLabel = this.room === 'regular' ? `STAGE ${this.stage}/${STAGES_PER_ZONE}` : ROOM_THEMES[this.room].name.toUpperCase();
     this.hud.setText(`ZONE ${this.zone}/${ZONES.length}  ${this.zoneTheme.name}\n${roomLabel}  •  ${this.regularStagesCleared}/${REGULAR_STAGE_COUNT} cleared`);
     this.bankHud.setText(`Currency ${currency}   Next life ${this.nextLifeMilestone}\nLives ${extraLives}   Showers ${hydroShowers}   Dashes ${dashes}`);
+    const ammo = weaponAmmo === Infinity ? '∞' : weaponAmmo;
+    this.weaponHud.setText(`${weaponSpec.name} · ${TIER_NAMES[weaponTier]} · ${ammo} ammo`)
+      .setColor(`#${TIER_COLORS[weaponTier].toString(16)}`);
     const status = this.roomCleared
       ? this.room === 'vault' ? 'Collect loot • exit east' : 'Clear • exits open'
       : `Wave ${this.wave}/${this.waveCount}  •  ${this.enemies.countActive(true)} remaining`;
@@ -569,6 +761,7 @@ class MainScene extends Phaser.Scene {
   }
   cleanupTransientEffects() {
     this.player?.cleanupTransientEffects();
+    this.clearWeaponEffects();
     if (this.stageClearEvent) this.stageClearEvent.remove(false);
     this.stageClearEvent = null;
     if (this.pauseOverlay) this.pauseOverlay.destroy();
@@ -610,9 +803,7 @@ class MainScene extends Phaser.Scene {
       if (enemy.active) enemy.update();
       if (this.gameEnded) return;
     }
-    this.projectiles.getChildren().slice().forEach(shot => {
-      if (shot.active && !this.physics.world.bounds.contains(shot.x, shot.y)) this.destroyProjectile(shot);
-    });
+    this.clearWeaponEffects(time);
     this.collectPickups();
     this.checkExit();
     this.updateHud();
@@ -634,6 +825,7 @@ class MainScene extends Phaser.Scene {
   }
   debugState() {
     const player = this.player;
+    const { activeWeapon, weaponSpec, weaponTier, weaponAmmo } = player;
     const stats = {
       name: player?.name ?? 'Player', hp: player?.hp ?? 0, maxHp: player?.maxHp ?? 1,
       moveSpeed: player?.moveSpeed ?? 0, x: player?.x ?? 0, y: player?.y ?? 0,
@@ -645,7 +837,18 @@ class MainScene extends Phaser.Scene {
       dashes: player?.dashes ?? 0, extraLives: player?.extraLives ?? 0
     };
     return {
-      player: stats, banks, activeWeapon: player?.activeWeapon ?? 'vac-pack',
+      player: stats, banks, activeWeapon, weaponTier, weaponAmmo,
+      weapon: {
+        id: activeWeapon, name: weaponSpec.name, attack: weaponSpec.attack,
+        tier: weaponTier, tierName: TIER_NAMES[weaponTier], ammo: weaponAmmo,
+        maxAmmo: weaponSpec.ammo[weaponTier], unlimited: weaponAmmo === Infinity,
+        fireRate: weaponSpec.rate, damage: weaponSpec.damage[weaponTier], color: TIER_COLORS[weaponTier]
+      },
+      projectiles: this.projectiles.getChildren().filter(shot => shot.active).map(shot => ({
+        weapon: shot.attack.weapon, attack: shot.attack.kind, tier: shot.attack.tier, damage: shot.damage,
+        color: shot.attack.color, x: shot.x, y: shot.y, vx: shot.body.velocity.x, vy: shot.body.velocity.y,
+        reflectionsLeft: shot.reflectionsLeft, enemiesHit: shot.hitEnemies?.size ?? 0
+      })),
       zone: this.zone, stage: this.stage, wave: this.wave,
       waveCount: this.waveCount, enemyCount: this.enemies.countActive(true),
       enemies: this.enemies.getChildren().filter(enemy => enemy.active).map(enemy => ({
@@ -655,7 +858,9 @@ class MainScene extends Phaser.Scene {
       round: this.round, zoneName: this.zoneTheme.name, room: this.room,
       roomCleared: this.roomCleared, regularStagesCleared: this.regularStagesCleared,
       exits: this.exits.map(({ id, x, y, destination }) => ({ id, x, y, destination, unlocked: this.roomCleared })),
-      pickups: Array.from(this.pickups.values(), ({ id, type, amount, x, y }) => ({ id, type, amount, x, y })),
+      pickups: Array.from(this.pickups.values(), ({ id, type, amount, x, y, weaponId }) => ({
+        id, type, amount, x, y, weaponId, name: WEAPONS[weaponId]?.name ?? PICKUPS[type].name
+      })),
       lifeMilestonesAwarded: this.lifeMilestonesAwarded, nextLifeMilestone: this.nextLifeMilestone,
       paused: this.gamePaused, gameEnded: this.gameEnded, won: this.won
     };
