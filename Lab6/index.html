@@ -141,7 +141,7 @@ class Enemy extends Entity {
     if (this.kind === 'feral') {
       if (!this.fuseStarted && Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) this.fuseStarted = true;
       if (this.fuseStarted) this.updateFuseFlash();
-      if (this.fuseStarted && Phaser.Math.Distance.Between(this.x, this.y, player.x, player.y) < 85) {
+      if (this.fuseStarted) {
         this.fuse += this.scene.game.loop.delta;
         if (this.fuse >= 1000) this.explode();
       }

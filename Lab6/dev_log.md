@@ -43,3 +43,7 @@
 - Moved Vac-Pack shot configuration after insertion into the Arcade Physics group so the group defaults cannot zero the initial velocity. Each shot keeps its normalized firing direction at 1280 px/s.
 - Bound Escape and R to a native key listener removed on scene shutdown. Escape resumes the paused scene, and R restarts it through the existing initialization path to restore starting state.
 - Headless Edge verified fixed-aim flight at 1280 px/s, a frozen world during pause, Escape resume, Hydro Shower after resume, full restart with R from pause, and Shift dash invulnerability. No JavaScript exceptions were observed. `git diff --check` passed.
+
+## Feral Boom fuse fix
+
+- Once a player enters the 85px trigger radius, Feral Boom flashes red and explodes after one second of active game time, even if the player moves away. Pausing the scene still stops the countdown. This supersedes the earlier behavior that paused fuse accumulation outside the trigger radius.

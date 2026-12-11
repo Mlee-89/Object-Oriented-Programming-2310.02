@@ -133,3 +133,20 @@ Runs A1 through A4 were fresh tabs in one test-only Edge profile. B1 was a fresh
 No uncaught JavaScript exceptions or page `console.error` calls were captured. Edge logged Tracking Prevention warnings about storage access for the Phaser CDN script. Each fresh profile also reported an HTTP 404 console resource error for `http://127.0.0.1:5500/favicon.ico`. The game canvas and tested controls ran in both profiles.
 
 Only this log was appended. Both test-only Edge instances exited and their temporary profiles were removed. No server was started or stopped.
+
+## Feral Boom fuse fix regression (2026-12-10, Pacific time)
+
+**PASS** in isolated headless Microsoft Edge 158.0.4370.61 via CDP at `http://127.0.0.1:5500/index.html`. The Live Server gameplay script exactly matched the updated local `Lab6/index.html` script (SHA-256 `79fc49bca3ad444607aeb8945c77ac10a1c360524ba49a420d2330f6ff568561`). The script loaded in Edge also matched after browser newline normalization. The 85 px check latched activation, and fuse advancement was gated by that latch.
+
+Controlled setup used two Q presses to reach Wave 3, then repositioned the live player and enemies in browser memory. D approached the Feral and A retreated through standard keyboard input. The harness recorded frame-by-frame distance, fuse, sprite tint and HP, and counted calls to the original explosion and reward methods.
+
+| Check | Result | Observation |
+|---|---|---|
+| Fuse idle outside 85 px | PASS | Fuse stayed at 0 ms and unlit for 25 frames over 399.2 ms before activation. The closest idle sample was 88.6 px. |
+| Activation inside 85 px | PASS | First lit frame was at 84.0 px with 16.6 ms on the fuse. |
+| Retreat and uninterrupted countdown | PASS | The player crossed back outside at 85.8 px, 98.9 ms after activation, with 116.5 ms on the fuse. All 55 samples from that point to detonation stayed beyond 85 px. The Feral retained all 25 HP up to detonation. |
+| Red flashing outside the radius | PASS | The visible sprite alternated between red (`0xff2020`) and untinted. Nine transitions were recorded outside the radius at roughly 100 ms intervals. |
+| Explosion and single reward | PASS | One explosion at 234.3 px, 1,000.0 ms after first observed activation by both wall and scene clocks. The fuse reached 1,016.4 ms on the detonation frame. The Feral left the enemy group (6 to 5), and one +10 reward raised currency from 90 to 100. No further reward appeared in the roughly 440 ms follow-up. Player HP and extra lives remained at 1. |
+| JavaScript exceptions | PASS | Zero uncaught JavaScript exceptions and zero page `console.error` calls. Edge reported a Phaser CDN Tracking Prevention warning and a separate HTTP 404 for `/favicon.ico`. |
+
+Only this log was appended. The test-only Edge instance exited, its temporary profile was removed, and Live Server was left running.
