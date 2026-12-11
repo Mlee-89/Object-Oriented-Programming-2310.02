@@ -107,3 +107,29 @@ Tested the existing Edge tab at `http://127.0.0.1:5500/index.html` with keyboard
 | Browser console | Pass for exercised inputs | No browser errors or warnings were captured during this playtest. |
 
 Only this log was changed. The existing Live Server was left running.
+
+## Edge regression retest — 2026-12-10 (Pacific time)
+
+The Tester Agent reloaded `http://127.0.0.1:5500/index.html` in Microsoft Edge after the fixes.
+
+- **Projectile movement and Escape resume: PASS.** A shot traveled away from the player toward the clicked position. Escape opened the pause overlay and held the shot still across two captures. A second Escape closed the overlay and the same shot continued toward its aim point.
+- **R while paused: PASS.** Q changed the HUD to 40 currency and 1 shower. After pausing, R closed the overlay and restored Zone 1, Stage 1, Wave 1/3 with 0 currency and 2 showers.
+
+## Focused Phase 1 runtime retest (2026-12-10, Pacific time)
+
+Tested the existing Lab6 Live Server at `http://127.0.0.1:5500/index.html` in isolated headless Microsoft Edge 158.0.4370.61 via CDP. The served gameplay script matched the workspace copy. These runs are separate from the interactive Edge runs recorded above.
+
+| Run and check | Result | Runtime observation |
+|---|---|---|
+| A1, fresh game with standard controls, Stage 2 progression | PASS | CDP Q presses cleared Waves 1 and 2 (4 and 5 enemies) and spent both showers. Mouse aim and left-button fire cleared all 6 Wave 3 enemies. Currency rose from 90 to 150, then to 175 at the stage transition. Zone 1, Stage 2, Wave 1/4 spawned 5 enemies. HP and extra lives were both 1. The harness read enemy positions to guide mouse aim. Enemies, resources, and progression were driven by standard gameplay. |
+| A1, `window.DEBUG.state` | PASS | The top-level keys were `player`, `banks`, `activeWeapon`, `zone`, `stage`, `wave`, `waveCount`, and `enemyCount`. Player fields were `name`, `hp`, `maxHp`, `moveSpeed`, `x`, `y`, `currency`, `extraLives`, `hydroShowers`, and `dashes`. Initial values were Player, HP 1/1, speed 220, position (480, 270), currency 0, 1 extra life, 2 showers, 1 dash, `vac-pack`, and Zone 1 / Stage 1 / Wave 1 of 3 / 4 enemies. All four bank values matched the player values. `DEBUG.current` and the individual aliases matched the snapshot. Counts and currency updated through Stage 2. |
+| A2 and B1, controlled Shift dash kills and invulnerability | PASS | Two Wave 1 enemies were placed in the dash path. In the fresh B1 repeat, D + Shift triggered the real Arcade overlap callback for a Rock at 27.3 px and a Tarr at 29.9 px while both dash and invulnerability were active. The life bank remained 1 and HP remained 1. Both enemies became inactive and left the group, enemy count went 4 to 2, and rewards were +10 each (currency 0 to 20). One dash was spent. A subsequent overlap after the dash ended consumed the life (1 to 0). A2 independently observed both rewarded kills and unchanged HP and life bank, but its callback probe was attached to the wrong property. B1 captured the callback directly. |
+| A3, controlled Feral Boom retreat and re-entry, fuse latch and flashing | PASS | The Feral was placed 82 px away after reaching Wave 3. Activation latched and the sprite tint alternated between red (`0xff2020`) and untinted, approximately every 100 ms, including outside the trigger radius. The player crossed 85 px at about 67 ms after activation and re-entered at about 1.95 s. |
+| A3, Feral explosion about one second after activation while outside 85 px | FAIL for a one-second countdown that continues out of range | At 1.40 s after activation, the player was 236 px away, the Feral was still active, and the fuse was still at 75 ms. It stayed at 75 ms outside the radius, then resumed after re-entry and exploded about 2.88 s after initial activation. The enemy disappeared and awarded +10 on explosion. The observed pause agrees with the proximity check in the current source. |
+| A4, controlled Feral Boom continuous proximity | PASS | With the player staying inside 85 px, the Feral exploded about 992 ms after first observed activation, at a 1,000 ms fuse reading. The enemy count fell 6 to 5 and currency increased 90 to 100. Ordinary contact had already consumed the extra life in both Feral explosion runs, so blast damage was not isolated. |
+
+Runs A1 through A4 were fresh tabs in one test-only Edge profile. B1 was a fresh profile and an independent dash replay. Controlled setups repositioned live entities in memory and used the game's normal update and input paths. The Stage 2 run used the original spawn positions and resource banks.
+
+No uncaught JavaScript exceptions or page `console.error` calls were captured. Edge logged Tracking Prevention warnings about storage access for the Phaser CDN script. Each fresh profile also reported an HTTP 404 console resource error for `http://127.0.0.1:5500/favicon.ico`. The game canvas and tested controls ran in both profiles.
+
+Only this log was appended. Both test-only Edge instances exited and their temporary profiles were removed. No server was started or stopped.
